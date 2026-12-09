@@ -33,6 +33,8 @@ Status as of 2026-12-09 (workflows 14-18 added on branch claude/project-thread-8
 | 24 | BP goal | Clinic default 130/80 (`goal_systolic`/`goal_diastolic` in the Admin BP settings); per-patient goal at `/doctor/patients/{id}/bp-goal`. Roster, chart, cohorts and the portal all use the patient's goal | `test_e2e_care_management` |
 | 25 | Cohort dashboard | `/doctor/cohorts/dashboard?tag=&clinician=&age_min=&age_max=` | `test_e2e_cohorts` |
 | 26 | Staff management | `/admin/staff` invite, role, duty role, deactivate/reactivate, resend; Cognito sync when `COGNITO_USER_POOL_ID` is set; deactivated sessions refused at once | `test_e2e_staff` |
+| 28 | Clinician next-step agent | Clinic protocol: `/admin/protocols` (versioned drafts, `/activate`, PDF at `/document`), no Herald default. Per patient `/doctor/patients/{id}/agent/run`: what changed (dated), why (cited), the clinic's matching step, a draft (note, visit agenda or patient message). Thin data (< protocol's valid days, default 6 of 14) or no medication list never yields a treatment step. Queue `/doctor/agent/suggestions`; only clinic admins approve at `/admin/agent/suggestions/{id}/approve` (edits, approver and time kept); `/dismiss` with a reason. Morning 06:30 run, at most weekly per patient. Bedrock may only reword clinician-facing drafts: BAA-gated, Guardrails grounding check when `BEDROCK_GUARDRAIL_ID` is set, falls back to the rule-written draft if blocked | `test_e2e_clinician_agent` |
+| 29 | Treatment record and study | `/doctor/patients/{id}/treatment-events` (medication list, start, change, stop, reason not to change). Roster flag `needs_treatment_decision`: above goal 14+ days, no change or reason in 28 days. `/doctor/study/metrics`: home SBP change days 1-7 vs 84-90, control rate, follow-ups closed in 7 days, days to treatment decision, staff minutes per patient, adherence 16 of 30, each with its n and exclusions | `test_e2e_clinician_agent` |
 | 27 | Spanish | `Patient.preferred_language`; `/patient/language`, `/doctor/patients/{id}/language`. Portal, texts, questionnaires, lab names, assistant and Companion app follow it | `test_e2e_assessments`, Companion `strings.test.mjs` |
 
 ## Web app (web-v3)
@@ -54,7 +56,9 @@ Status as of 2026-12-09 (workflows 14-18 added on branch claude/project-thread-8
 | Cohorts | `/cohort` | Panel dashboard: share under BP goal, BP categories, 8-week trend, adherence, follow-ups, wearables, labs, PHQ-9, CGM; filters by tag, clinician, age |
 | Help | `/help`, `/portal/help` | Staff FAQ; patient FAQ in English and Spanish |
 | Chart tabs | `/patient?id=&tab=` | Assessments, Labs, Glucose; BP goal and patient language above the tabs |
-| Admin | `/admin` | Adds Staff and Assessments (library) tabs |
+| Admin | `/admin` | Adds Staff, Assessments (library) and Protocol tabs |
+| Next steps | `/next-steps`, chart tab `next` | Agent suggestions to decide; chart tab also records medicines and decisions |
+| Study | `/study` | Study endpoints with counts and exclusions |
 
 The clinic name and colour come from the clinic's profile (`/api/v1/clinic/branding`); `NEXT_PUBLIC_CLINIC_NAME` is only a build-time fallback. For a local demo: run `python upgrade_v274.py`, then `python seed_v1_demo.py` against a demo database, start the API on 8002 with `WINSLOW_AUTH_MODE=demo`, and run `npm run build && npm start` in web-v3.
 
@@ -86,6 +90,7 @@ The clinic name and colour come from the clinic's profile (`/api/v1/clinic/brand
 | `WINSLOW_TOKEN_KEY` | Fernet key for Dexcom tokens (falls back to `WINSLOW_DELIVERY_KEY`) |
 | `DEXCOM_CLIENT_ID`, `DEXCOM_CLIENT_SECRET`, `DEXCOM_REDIRECT_URI`, `DEXCOM_ENV` | Dexcom API v3 app (`sandbox` or `production`); redirect is `https://<clinic>/api/v1/dexcom/callback` |
 | `COGNITO_USER_POOL_ID`, `AWS_REGION` | In-app staff management writes to this pool; the task role needs `cognito-idp:AdminCreateUser`, `AdminAddUserToGroup`, `AdminRemoveUserFromGroup`, `AdminDisableUser`, `AdminEnableUser`, `AdminUserGlobalSignOut` on it |
+| `BEDROCK_AGENT_MODEL_ID`, `BEDROCK_GUARDRAIL_ID`, `BEDROCK_GUARDRAIL_VERSION` | Optional rewording of clinician agent drafts (after the BAA). Create the guardrail with a contextual grounding check at 0.7 and denied topics for new diagnoses, doses and urgent-symptom advice |
 | `NEXT_PUBLIC_HERALD_SUPPORT_CONTACT` | Herald support phone or email shown on the help pages |
 | `FHIR_BASE_URL`, `FHIR_TOKEN_URL`, `FHIR_CLIENT_ID`, `FHIR_PRIVATE_KEY_PATH`, `FHIR_KEY_ID`, `FHIR_SCOPE`, `FHIR_SCHEDULE_FILTER` | SMART Backend Services pull of the EHR schedule |
 
@@ -114,7 +119,7 @@ Run `python upgrade_v274.py` on existing databases. It's safe to re-run, and it 
 ### Known gaps (code)
 - **Worklist and Cohort pages** are still the v3.1 originals. The new Patients page covers the roster and tag filters; Cohort is off the main menu.
 - **Device notifications** (irregular rhythm, sleep apnea, hypertension) and **VO2 max** aren't ingested yet; the research says to show them as "needs cuff confirmation" and "estimate".
-- **Medications** aren't in the prep brief (needs EHR MedicationStatement), so "Titrate" isn't offered as a next step.
+- **Medications** come from staff entries or the intake form, not yet from EHR MedicationStatement. The guideline library entries in `clinician_agent.GUIDELINES` are Herald summaries that need a clinician's check against the source before launch.
 - **Companion Bluetooth sync** reads its token from the keychain helper (`companionToken.js`), but the Bluetooth screens aren't wired into `App.js` yet; needs a native rebuild for expo-secure-store.
 - **iPhone push** works only after the clinician adds Herald to the Home Screen (Apple's rule for web push).
 - **Microsoft Graph / Google API calendar sync** isn't built; the private iCal address covers both without OAuth, read-only.
