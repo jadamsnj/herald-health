@@ -11,10 +11,11 @@ import { BPChart } from "@/components/BPChart";
 import { Sparkline } from "@/components/Sparkline";
 import { Badge, Button, Card, ClinicShell, Empty, ErrorNote, Stat, bpTone } from "@/components/ui/kit";
 import { PREVENTIVE_METRIC_ORDER, metricHelp } from "@/lib/preventiveMetrics";
+import { AssessmentsTab, GlucoseTab, LabsTab, PatientSettingsBar } from "@/components/ChartTabs";
 
-const TABS = ["overview", "alerts", "notes", "tasks", "journal", "time", "visits"] as const;
+const TABS = ["overview", "assessments", "labs", "glucose", "alerts", "notes", "tasks", "journal", "time", "visits"] as const;
 type TabId = (typeof TABS)[number];
-const TAB_LABEL: Record<TabId, string> = { overview: "Overview", alerts: "Alert history", notes: "Notes", tasks: "Tasks",
+const TAB_LABEL: Record<TabId, string> = { overview: "Overview", assessments: "Assessments", labs: "Labs", glucose: "Glucose", alerts: "Alert history", notes: "Notes", tasks: "Tasks",
   journal: "Check-ins", time: "Time log", visits: "Visits" };
 const PERIODS = [7, 14, 30, 90];
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -64,6 +65,8 @@ export default function PatientChartPage() {
     >
       <ErrorNote message={error} />
       <TagEditor pid={pid} tags={p.tags} onSaved={load} />
+      <PatientSettingsBar pid={pid} goal={chart.preventive.bp_target} individual={Boolean(p.bp_goal_individual)}
+        language={p.language || "en"} onSaved={load} />
       <nav className="mb-4 flex flex-wrap gap-1 border-b border-silver-200" aria-label="Patient chart sections">
         {TABS.map((t) => (
           <button key={t} type="button" onClick={() => setTab(t)} aria-current={tab === t ? "page" : undefined}
@@ -74,6 +77,9 @@ export default function PatientChartPage() {
       </nav>
 
       {tab === "overview" && <Overview chart={chart} bp={bp} days={days} setDays={setDays} />}
+      {tab === "assessments" && <AssessmentsTab pid={pid} />}
+      {tab === "labs" && <LabsTab pid={pid} />}
+      {tab === "glucose" && <GlucoseTab pid={pid} />}
       {tab === "alerts" && <AlertHistory chart={chart} />}
       {tab === "notes" && <NotesTab pid={pid} />}
       {tab === "tasks" && <TasksTab pid={pid} chart={chart} onChange={load} />}

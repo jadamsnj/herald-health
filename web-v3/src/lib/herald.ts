@@ -119,6 +119,7 @@ export interface MyData {
     week_average: { systolic: number; diastolic: number } | null; goal: { systolic: number; diastolic: number };
     at_goal: boolean | null; days_measured: number; days_in_week: number; status: string; next_step: string; alert_notice: string | null;
   };
+  language?: "en" | "es";
 }
 export const getMyData = (days = 30) => call<MyData>(`/api/v1/patient/my-data?days=${days}`);
 export const getMyMessages = () => call<{ messages: PortalMessage[]; notice: string }>("/api/v1/patient/messages");
@@ -152,7 +153,7 @@ export interface Branding {
 export interface BPAlertSettings {
   urgent_systolic?: number; urgent_diastolic?: number; trend_window_days?: number; trend_min_days?: number;
   elevated_mean_systolic?: number; elevated_mean_diastolic?: number;
-  rising_slope_mmhg_per_day?: number; rising_half_delta_mmhg?: number;
+  rising_slope_mmhg_per_day?: number; rising_half_delta_mmhg?: number; goal_systolic?: number; goal_diastolic?: number;
 }
 export interface ClinicProfile extends Branding {
   timezone: string; public_url: string; plan: string; status: string;
@@ -268,7 +269,8 @@ export interface CareTask {
 export interface TimeEntry { id: string; logged_on: string; minutes: number; activity: string; note: string | null; staff_name: string }
 export interface AlertHistoryItem { id: string; type: string; name: string; status: string; at: string; detail: Record<string, unknown> }
 export interface PatientChart {
-  patient: { patient_id: string; name: string; age: number; tags: string[]; assigned_clinician_id: string };
+  patient: { patient_id: string; name: string; age: number; tags: string[]; assigned_clinician_id: string;
+             language?: "en" | "es"; bp_goal_individual?: boolean };
   preventive: Preventive;
   period_days: number; through: string; metrics: Record<string, MetricCard>; alert_history: AlertHistoryItem[];
   tasks: CareTask[]; time_log: { month_minutes: number; entries: TimeEntry[] };
@@ -315,3 +317,153 @@ export function fmtMetric(value: number | null | undefined, unit?: string) {
   if (unit === "min") return `${Math.floor(value / 60)}h ${Math.round(value % 60)}m`;
   return `${Number.isInteger(value) ? value : value.toFixed(1)}`;
 }
+
+// ---------- assessments ----------
+export interface AssessmentQuestion {
+  id: string; text: string; type: "choice" | "multi" | "number" | "scale" | "text"; required?: boolean; scored?: boolean;
+  options?: { value: string | number; label: string }[]; min?: number; max?: number; stem?: string;
+}
+export interface AssessmentFormInfo {
+  key: string; name: string; description?: string; category: string; minutes: number; questions: AssessmentQuestion[];
+  scored: boolean; source: "library" | "clinic"; enabled?: boolean;
+}
+export interface AssessmentItem {
+  id: string; patient_id: string; patient_name?: string; form_key: string; form_name: string; due_on: string;
+  repeat_every_days: number | null; status: "assigned" | "completed" | "cancelled"; assigned_by_name: string;
+  created_at: string; completed_at: string | null; score: number | null; band: string | null; flags: string[];
+  reviewed_at: string | null; source: "portal" | "recorded" | "imported"; source_note: string | null; document_id: string | null;
+}
+export type ScoreTrends = Record<string, { date: string; score: number; band: string | null }[]>;
+export const getAssessmentForms = () => call<{ forms: AssessmentFormInfo[] }>("/api/v1/doctor/assessments/forms");
+export const getPatientAssessments = (pid: string) =>
+  call<{ assessments: AssessmentItem[]; score_trends: ScoreTrends }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/assessments`);
+export const assignAssessment = (pid: string, a: { form_key: string; due_on?: string; repeat_every_days?: number | null; notify_patient: boolean }) =>
+  call<AssessmentItem & { patient_texted: boolean }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/assessments`, { body: a });
+export const recordPastAssessment = (pid: string, a: { form_key: string; completed_on: string; total_score?: number; answers?: Record<string, unknown>; note?: string }) =>
+  call<AssessmentItem>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/assessments/record`, { body: a });
+export const attachAssessmentScan = (id: string, file: File) => {
+  const form = new FormData(); form.append("file", file);
+  return call<{ document_id: string }>(`/api/v1/doctor/assessments/${encodeURIComponent(id)}/document`, { form });
+};
+export const getAssessmentDetail = (id: string) =>
+  call<AssessmentItem & { answers: Record<string, unknown>; form: AssessmentFormInfo }>(`/api/v1/doctor/assessments/${encodeURIComponent(id)}`);
+export const reviewAssessment = (id: string) => call<AssessmentItem>(`/api/v1/doctor/assessments/${encodeURIComponent(id)}/review`, { body: {} });
+export const cancelAssessment = (id: string) => call<AssessmentItem>(`/api/v1/doctor/assessments/${encodeURIComponent(id)}/cancel`, { body: {} });
+export const getAssessmentQueue = () => call<{ to_review: AssessmentItem[] }>("/api/v1/doctor/assessments");
+export interface ImportResult { preview: boolean; ready?: number; imported?: number; rows: { row: number; patient_id: string; form: string; completed_on: string }[]; skipped: { row: number; reason: string }[] }
+export const importAssessments = (file: File, preview: boolean) => {
+  const form = new FormData(); form.append("file", file); form.append("preview", String(preview));
+  return call<ImportResult>("/api/v1/doctor/assessments/import", { form });
+};
+export const getAssessmentLibrary = () => call<{ library: AssessmentFormInfo[] }>("/api/v1/admin/assessments/library");
+export const setAssessmentLibrary = (enabled: string[]) =>
+  call<{ library: AssessmentFormInfo[] }>("/api/v1/admin/assessments/library", { method: "PUT", body: { enabled } });
+export const scanUrl = (documentId: string) => `/api/v1/doctor/patient-documents/${encodeURIComponent(documentId)}/file`;
+
+// patient side
+export const getMyAssessments = () => call<{ waiting: { id: string; name: string; minutes: number; due_on: string; questions: number }[] }>("/api/v1/patient/assessments");
+export const getMyAssessment = (id: string) =>
+  call<{ id: string; name: string; minutes: number; questions: AssessmentQuestion[] }>(`/api/v1/patient/assessments/${encodeURIComponent(id)}`);
+export const submitMyAssessment = (id: string, answers: Record<string, unknown>) =>
+  call<{ status: string; message: string; urgent_instructions: string[] }>(`/api/v1/patient/assessments/${encodeURIComponent(id)}`, { body: { answers } });
+
+// ---------- labs ----------
+export interface LabValue {
+  id: string; code: string; name: string; value: number | null; value_text: string | null; unit: string | null;
+  ref_low: number | null; ref_high: number | null; ref_text: string | null; flag: "L" | "H" | "N" | "A" | null;
+  collected_at: string; source: string; status: "final" | "draft"; document_id: string | null;
+}
+export interface LabPoint { date: string; value: number | null; flag: LabValue["flag"]; source: string; ref_low: number | null; ref_high: number | null }
+export interface LabMarker { code: string; name: string; plain_name: string; unit: string | null; latest: LabPoint; history: LabPoint[] }
+export interface LabDocumentInfo { id: string; filename: string; pages: number; status: string; extracted: number; lab_name: string | null; uploaded_at: string }
+export interface PatientLabs {
+  markers: LabMarker[]; drafts: LabValue[]; documents: LabDocumentInfo[];
+  known_markers: { code: string; name: string; unit: string }[]; ehr_connected: boolean;
+}
+export const getPatientLabs = (pid: string) => call<PatientLabs>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/labs`);
+export const addLab = (pid: string, l: { code: string; value: number; collected_on: string; unit?: string }) =>
+  call<LabValue>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/labs`, { body: l });
+export const uploadLabPdf = (pid: string, file: File) => {
+  const form = new FormData(); form.append("file", file);
+  return call<{ document_id: string; drafts: LabValue[]; collected_on: string; collected_on_found: boolean; lab_name: string | null; note: string }>(
+    `/api/v1/doctor/patients/${encodeURIComponent(pid)}/lab-documents`, { form });
+};
+export const confirmLab = (id: string, edits: { value?: number; collected_on?: string } = {}) =>
+  call<LabValue>(`/api/v1/doctor/labs/${encodeURIComponent(id)}/confirm`, { body: edits });
+export const discardLab = (id: string) => call<{ status: string }>(`/api/v1/doctor/labs/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const syncLabs = (pid: string) => call<{ status: string; results?: number }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/labs/sync`, { body: {} });
+export const labPdfUrl = (documentId: string) => `/api/v1/doctor/lab-documents/${encodeURIComponent(documentId)}/file`;
+export const getMyLabs = () => call<{ markers: LabMarker[]; note: string }>("/api/v1/patient/my-labs");
+
+// ---------- Dexcom / glucose ----------
+export interface GlucoseSummary {
+  days_with_data: number; mean_mg_dl: number; gmi_pct: number; time_in_range_pct: number; time_below_pct: number;
+  time_very_low_pct: number; time_above_pct: number; cv_pct: number | null; wear_pct: number;
+}
+export interface PatientGlucose {
+  connection: { status: string; connected_at: string; synced_through: string | null; last_error: string | null } | null;
+  summary: GlucoseSummary | null;
+  targets: { time_in_range_pct: number; time_below_pct: number; time_very_low_pct: number; cv_pct: number };
+  days: { day: string; mean_mg_dl: number; time_in_range_pct: number; time_below_pct: number; time_above_pct: number; readings: number }[];
+}
+export const getPatientGlucose = (pid: string, days = 14) =>
+  call<PatientGlucose>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/glucose?days=${days}`);
+export interface MyDexcom {
+  available: boolean; status: "not_connected" | "active" | "needs_reconnect" | "revoked"; synced_through: string | null;
+  latest_day: { day: string; time_in_range_pct: number; mean_mg_dl: number } | null;
+}
+export const getMyDexcom = () => call<MyDexcom>("/api/v1/patient/dexcom");
+export const connectDexcom = () => call<{ authorize_url: string }>("/api/v1/patient/dexcom/connect", { body: {} });
+export const disconnectDexcom = () => call<{ status: string }>("/api/v1/patient/dexcom/disconnect", { body: {} });
+
+// ---------- BP goal and language ----------
+export const setBPGoal = (pid: string, goal: { systolic: number | null; diastolic: number | null }) =>
+  call<{ goal: { systolic: number; diastolic: number }; individual: boolean }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/bp-goal`, { method: "PUT", body: goal });
+export type PatientLanguage = "en" | "es";
+export const setPatientLanguage = (pid: string, language: PatientLanguage) =>
+  call<{ language: PatientLanguage }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/language`, { method: "PUT", body: { language } });
+export const setMyLanguage = (language: PatientLanguage) => call<{ language: PatientLanguage }>("/api/v1/patient/language", { method: "PUT", body: { language } });
+
+// ---------- cohort dashboard ----------
+export interface CohortRow {
+  patient_id: string; name: string; age: number; tags: string[]; bp_7d: { systolic: number; diastolic: number | null } | null;
+  goal: { systolic: number; diastolic: number }; at_goal: boolean | null; band: string; trend_per_week: number | null;
+  reading_days_30: number; days_since_reading: number | null; followups_overdue: number; open_alerts: number; next_step: string;
+}
+export interface CohortDashboard {
+  through: string; patients: number;
+  bp: { patients_with_readings_7d: number; no_readings_7d: number; at_goal: number; at_goal_pct: number | null;
+        bands: { band: string; patients: number; pct: number | null }[]; trending_up: number;
+        weekly_at_goal: { week_ending: string; patients_with_readings: number; at_goal_pct: number | null }[] };
+  adherence: { threshold_days: number; adherent: number; adherent_pct: number | null; median_reading_days_30: number | null };
+  follow_up: { patients_overdue: number; tasks_overdue: number; patients_with_open_alerts: number };
+  wearables: { synced_7d: number; synced_7d_pct: number | null; patients_with_steps: number; meeting_steps_target: number;
+               meeting_steps_target_pct: number | null; steps_target: number };
+  labs: { code: string; name: string; patients_tested: number; not_tested_12m: number; in_range: number; in_range_pct: number | null; out_of_range: number }[];
+  assessments: { phq9_patients: number; phq9_bands: { band: string; patients: number }[]; sent_90d: number; completed_90d: number;
+                 completion_pct: number | null; overdue: number };
+  glucose: { patients_with_cgm: number; tir_at_least_70: number; tir_at_least_70_pct: number | null };
+  above_goal: CohortRow[]; no_recent_readings: CohortRow[];
+}
+export const getCohortDashboard = (f: { tag?: string; clinician?: string; age_min?: number; age_max?: number } = {}) => {
+  const q = new URLSearchParams();
+  Object.entries(f).forEach(([k, v]) => { if (v !== undefined && v !== "" && v !== null) q.set(k, String(v)); });
+  return call<CohortDashboard>(`/api/v1/doctor/cohorts/dashboard${q.toString() ? `?${q}` : ""}`);
+};
+
+// ---------- staff ----------
+export type StaffAccessRole = "admin" | "clinician" | "coordinator";
+export interface StaffMemberInfo {
+  id: string; clinician_id: string; name: string; email: string; phone_e164: string | null; role: StaffAccessRole; role_label: string;
+  duty_role: StaffRole | null; duty_label: string | null; status: "invited" | "active" | "deactivated"; invited_by_name: string; created_at: string;
+}
+export const getStaff = () =>
+  call<{ staff: StaffMemberInfo[]; sign_in: "cognito" | "local"; roles: Record<string, string>; duty_roles: Record<string, string> }>("/api/v1/admin/staff");
+export const inviteStaff = (s: { name: string; email: string; phone_e164?: string | null; role: StaffAccessRole; duty_role: StaffRole }) =>
+  call<StaffMemberInfo & { message: string }>("/api/v1/admin/staff", { body: s });
+export const updateStaff = (id: string, s: Partial<{ name: string; phone_e164: string | null; role: StaffAccessRole; duty_role: StaffRole }>) =>
+  call<StaffMemberInfo>(`/api/v1/admin/staff/${encodeURIComponent(id)}`, { method: "PUT", body: s });
+export const deactivateStaff = (id: string) => call<StaffMemberInfo>(`/api/v1/admin/staff/${encodeURIComponent(id)}/deactivate`, { body: {} });
+export const reactivateStaff = (id: string) => call<StaffMemberInfo>(`/api/v1/admin/staff/${encodeURIComponent(id)}/reactivate`, { body: {} });
+export const resendStaffInvite = (id: string) => call<{ status: string }>(`/api/v1/admin/staff/${encodeURIComponent(id)}/resend-invite`, { body: {} });
+export const getStaffDirectory = () => call<{ staff: { clinician_id: string; name: string; role: string }[] }>("/api/v1/doctor/staff");

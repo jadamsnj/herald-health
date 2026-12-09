@@ -18,6 +18,9 @@ import {
   FileSpreadsheet,
   ShieldCheck,
   SlidersHorizontal,
+  ClipboardList,
+  PieChart,
+  HelpCircle,
 } from "lucide-react";
 import { BackendConnectionState } from "@/lib/api";
 import { NotificationBell } from "./NotificationBell";
@@ -51,11 +54,14 @@ export function TopCommandBar({
     { href: "/alerts", label: "BP Alerts", icon: BellRing },
     { href: "/signals", label: "Signals", icon: Radar },
     { href: "/tasks", label: "Tasks", icon: ListChecks },
+    { href: "/assessments", label: "Assessments", icon: ClipboardList },
+    { href: "/cohort", label: "Cohorts", icon: PieChart },
     { href: "/schedule", label: "Schedule & Prep", icon: CalendarClock },
     { href: "/inbox", label: "Inbox", icon: Inbox },
     { href: "/operations", label: "Connections", icon: SlidersHorizontal },
     { href: "/settings", label: "Settings", icon: Settings },
     { href: "/admin", label: "Admin", icon: ShieldCheck },
+    { href: "/help", label: "Help", icon: HelpCircle },
   ];
 
   return (
