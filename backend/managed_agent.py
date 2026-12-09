@@ -76,8 +76,11 @@ class AgentUnavailable(Exception):
 
 
 def agent_configuration():
+    from hipaa import phi_to_cloud_ai_allowed
     agent_id = os.getenv("BEDROCK_AGENT_ID", "").strip()
     alias_id = os.getenv("BEDROCK_AGENT_ALIAS_ID", "").strip()
+    if not phi_to_cloud_ai_allowed():
+        agent_id = alias_id = ""
     return {
         "configured": bool(agent_id and alias_id),
         "region": os.getenv("AWS_REGION", "us-east-2"),

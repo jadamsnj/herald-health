@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {pairPhone, startSharing, disconnect} from './flow.mjs';
+import {HEALTH_TYPES, pairPhone, startSharing, disconnect} from './flow.mjs';
 
 const origin = 'https://ow.example', clinic = 'https://clinic.example', code = 'ABCD'.repeat(6);
 const userId = '85f40b53-a65a-401b-82b7-b751dbe903c4';
@@ -34,7 +34,8 @@ test('pairs through a fixed clinic origin, asks for permission separately, and r
   await pairPhone(input);
   assert.deepEqual(calls,[['signIn','test-a','test-r',null],['select','google']]);
   assert.match(await startSharing(sdk,'android'), /available permissions/);
-  assert.deepEqual(calls.slice(-2),[['permissions','heartRate','sleep'],['start',21]]);
+  assert.deepEqual(calls.slice(-2),[['permissions',...HEALTH_TYPES],['start',21]]);
+  assert.ok(HEALTH_TYPES.includes('bloodPressureSystolic') && HEALTH_TYPES.includes('bodyMass'));
   await pairPhone(input);
   assert.equal(calls.filter(([k])=>k==='signIn').length,1);
   assert.deepEqual(calls.at(-2),['renew']);
@@ -76,4 +77,17 @@ test('a service failure keeps credentials available for retry',async()=>{
   const {sdk,creds,calls}=fixture(); creds.userId=userId;
   await assert.rejects(disconnect(sdk,origin,'android',async()=>({ok:false,status:503})),/retry/);
   assert.deepEqual(calls,[['stop']]);
+});
+test('requests and stores a Companion token for Bluetooth uploads only when storage is supplied',async()=>{
+  const {sdk}=fixture();
+  const bodies=[];
+  const saved=[];
+  const request=async(url,opts)=>{bodies.push(JSON.parse(opts.body));return ok({...grant('apple'),companionToken:'herald-device-token'});};
+  await pairPhone({sdk,origin,clinic,platform:'ios',code,request});
+  assert.equal(bodies[0].include_companion_token,false);
+  await pairPhone({sdk,origin,clinic,platform:'ios',code,request,storeCompanionToken:async t=>saved.push(t)});
+  assert.equal(bodies[1].include_companion_token,true);
+  assert.deepEqual(saved,['herald-device-token']);
+  const missing=async()=>ok(grant('apple'));
+  await assert.rejects(pairPhone({sdk,origin,clinic,platform:'ios',code,request:missing,storeCompanionToken:async()=>{}}),/device token/);
 });

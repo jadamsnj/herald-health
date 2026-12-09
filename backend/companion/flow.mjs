@@ -6,7 +6,9 @@ export function httpsOrigin(value) {
   return url.origin;
 }
 
-export async function pairPhone({sdk, platform, code, clinic, origin, request = fetch}) {
+// storeCompanionToken (optional) keeps the Herald bearer token used for Bluetooth cuff and band uploads.
+// Pass a function backed by the platform keychain (for example expo-secure-store); never AsyncStorage.
+export async function pairPhone({sdk, platform, code, clinic, origin, request = fetch, storeCompanionToken = null}) {
   const key = code.replace(/[\s-]/g, '').toUpperCase();
   if (!/^[0-9A-F]{24}$/.test(key)) throw Error('Enter the full pairing code from your clinic invitation.');
   const provider = platform === 'ios' ? 'apple' : 'health_connect';
@@ -17,7 +19,7 @@ export async function pairPhone({sdk, platform, code, clinic, origin, request = 
   const current = sdk.getStoredCredentials().userId;
   const response = await request(httpsOrigin(clinic) + '/api/v1/mobile/exchange', {
     method: 'POST', redirect: 'error', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({provider, code:key, current_user:current || null})
+    body: JSON.stringify({provider, code:key, current_user:current || null, include_companion_token: Boolean(storeCompanionToken)})
   });
   if (!response.ok) {
     if (response.status === 502) throw Error('The wearable service is temporarily unavailable. Try again.');
@@ -31,11 +33,21 @@ export async function pairPhone({sdk, platform, code, clinic, origin, request = 
   if (current) await sdk.updateTokens(tokens.accessToken, tokens.refreshToken);
   else await sdk.signIn(tokens.userId, tokens.accessToken, tokens.refreshToken, null);
   if (platform === 'android' && !sdk.setProvider('google')) throw Error('Select Health Connect in Android settings and try again.');
+  if (storeCompanionToken) {
+    if (!tokens.companionToken) throw Error('The clinic did not issue a device token. Request a new pairing code.');
+    await storeCompanionToken(tokens.companionToken);
+  }
 }
+
+// Blood pressure and weight come first for the primary-care follow-up pathway; recovery metrics feed the 21-day baseline.
+export const HEALTH_TYPES = [
+  'bloodPressureSystolic', 'bloodPressureDiastolic', 'bloodPressure', 'bodyMass',
+  'restingHeartRate', 'heartRateVariabilitySDNN', 'heartRate', 'oxygenSaturation', 'respiratoryRate', 'sleep',
+];
 
 export async function startSharing(sdk, platform) {
   if (platform === 'android' && !sdk.setProvider('google')) throw Error('Health Connect is unavailable.');
-  const granted = await sdk.requestAuthorization(['heartRate', 'sleep']);
+  const granted = await sdk.requestAuthorization(HEALTH_TYPES);
   if (!granted && platform === 'ios') throw Error('Open Apple Health permissions and try again.');
   if (!await sdk.startBackgroundSync(21)) throw Error('Sync could not start. Check health permissions and try again.');
   return granted ? 'Sync requested. Your clinic will show the date of the first reading it receives.'

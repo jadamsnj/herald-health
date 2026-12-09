@@ -53,6 +53,10 @@ from source_readings import store_reading
 from wearables_bridge import router as wearables_router, connection_status
 from daily_scoring import score_clinic_day
 from triage_engine import evaluate_rpm_codes_2026
+from worklist_delivery import router as worklist_router
+from bp_alerts import router as bp_alerts_router
+from visit_prep import router as visit_prep_router
+from patient_portal import router as portal_router
 from workspace_auth import router as auth_router, auth_middleware, demo_mode, clinic_id as configured_clinic
 from patient_access import router as patient_router
 from mobile_pairing import router as mobile_router
@@ -60,9 +64,12 @@ from mobile_companion_ingest import mobile_companion_router
 from monitoring_plans import router as plan_router
 from spot_observations import router as spot_router
 from morning_pipeline import router as pipeline_router, lifespan
+from hipaa import audit_middleware
+from clinic_admin import router as clinic_admin_router
 
 app = FastAPI(title="Herald Health Preventive Triage & Clinical Agent API", version="2.7.4", lifespan=lifespan)
 app.middleware("http")(auth_middleware)
+app.middleware("http")(audit_middleware)  # outermost, so rejected requests are logged too
 app.include_router(auth_router)
 app.include_router(patient_router)
 app.include_router(mobile_router)
@@ -71,8 +78,21 @@ app.include_router(pipeline_router)
 app.include_router(plan_router)
 app.include_router(spot_router)
 app.include_router(wearables_router)
+app.include_router(worklist_router)
+app.include_router(bp_alerts_router)
+app.include_router(visit_prep_router)
+app.include_router(portal_router)
+app.include_router(clinic_admin_router)
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=WEB_ROOT), name="assets")
+
+
+@app.get("/healthz", include_in_schema=False)
+async def healthz(db: AsyncSession = Depends(get_db)):
+    """Load balancer check: the API is up and can reach its database. No patient data."""
+    from sqlalchemy import text
+    await db.execute(text("SELECT 1"))
+    return {"status": "ok", "version": app.version}
 
 
 @app.get("/", include_in_schema=False)

@@ -29,7 +29,6 @@ async def _async_iter(items):
 
 class BloodPressurePairingTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        spot_observations._AGGREGATE_ONLY_RETRIES.clear()
         self.patient = SimpleNamespace(id="pat_01_drift", clinic_id="clinic_sj_sports_med")
         self.event = SimpleNamespace(
             user_id="00000000-0000-0000-0000-000000000001",
@@ -72,6 +71,7 @@ class BloodPressurePairingTests(unittest.IsolatedAsyncioTestCase):
         ]
         db = MagicMock()
         db.scalar = AsyncMock(return_value="spot_row_id_1")
+        db.execute = AsyncMock()
         with patch("spot_observations.pages", side_effect=lambda *a, **kw: _async_iter(raw_series)):
             res = await import_blood_pressure(db, MagicMock(), self.patient, self.event)
         self.assertEqual(res, {"status": "spot_observations_synced", "recorded": 1, "matched": 1})

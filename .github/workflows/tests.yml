@@ -1,0 +1,73 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: herald_validation
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      WINSLOW_INTEGRATION_TESTS: "true"
+      DATABASE_URL: postgresql+asyncpg://postgres:ci-only@localhost:5432/herald_validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_*.py'
+
+  companion:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend/companion
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test flow.test.mjs bleVitalsParser.test.mjs bleSyncService.test.mjs
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web-v3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npx next build
+
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t herald-api backend
+      - run: docker build -t herald-web web-v3
+      - name: API image starts and answers its health check
+        run: |
+          docker network create herald
+          docker run -d --name db --network herald -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=herald_ci public.ecr.aws/docker/library/postgres:16
+          for i in $(seq 1 30); do docker exec db pg_isready -U postgres && break; sleep 2; done
+          docker run -d --name api --network herald -p 8002:8002 \
+            -e DATABASE_URL=postgresql+asyncpg://postgres:ci-only@db:5432/herald_ci -e WINSLOW_AUTH_MODE=demo \
+            herald-api sh -c "python upgrade_v274.py && uvicorn main:app --host 0.0.0.0 --port 8002"
+          for i in $(seq 1 30); do curl -fsS localhost:8002/healthz && exit 0; sleep 2; done
+          docker logs api; exit 1

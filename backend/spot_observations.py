@@ -1,5 +1,4 @@
 """Immutable, attributed spot measurements for clinician review."""
-from collections import OrderedDict
 import hashlib
 import json
 import os
@@ -10,11 +9,11 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models import Patient, SpotObservation, WearableEnrollment, get_db
+from models import Patient, SessionLocal, SpotObservation, WearableEnrollment, WebhookRetryWindow, get_db
 from wearable_observations import pages
 from workspace_auth import check_origin, require_operator
 
@@ -23,18 +22,27 @@ router = APIRouter(prefix="/api/v1/doctor/patients", tags=["Spot observations"])
 Text = Annotated[str, Field(min_length=1, max_length=160)]
 Measurement = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
 
-_AGGREGATE_ONLY_RETRIES: "OrderedDict[tuple[str, str, str, str, str], int]" = OrderedDict()
 _MAX_AGGREGATE_ONLY_ATTEMPTS = 3
-_MAX_TRACKED_WINDOWS = 512
 
 
-def _track_aggregate_only_attempt(key: tuple[str, str, str, str, str]) -> int:
-    count = _AGGREGATE_ONLY_RETRIES.get(key, 0) + 1
-    _AGGREGATE_ONLY_RETRIES[key] = count
-    _AGGREGATE_ONLY_RETRIES.move_to_end(key)
-    while len(_AGGREGATE_ONLY_RETRIES) > _MAX_TRACKED_WINDOWS:
-        _AGGREGATE_ONLY_RETRIES.popitem(last=False)
-    return count
+def _window_digest(key: tuple[str, str, str, str, str]) -> str:
+    return hashlib.sha256(json.dumps(list(key)).encode()).hexdigest()
+
+
+async def _track_aggregate_only_attempt(key: tuple[str, str, str, str, str]) -> int:
+    """Count this attempt in its own committed transaction: the caller's transaction is
+    usually rolled back by the 503 that asks Svix to retry, which would lose the count."""
+    stmt = insert(WebhookRetryWindow).values(window_key=_window_digest(key), attempts=1,
+                                             updated_at=datetime.now(timezone.utc))
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["window_key"],
+        set_={"attempts": WebhookRetryWindow.attempts + 1, "updated_at": stmt.excluded.updated_at})
+    async with SessionLocal.begin() as counter:
+        return await counter.scalar(stmt.returning(WebhookRetryWindow.attempts))
+
+
+async def _clear_attempts(db, key: tuple[str, str, str, str, str]) -> None:
+    await db.execute(delete(WebhookRetryWindow).where(WebhookRetryWindow.window_key == _window_digest(key)))
 
 
 class Source(BaseModel):
@@ -91,6 +99,9 @@ async def record(db, patient, origin, item):
         measured_at=item.measured_at, observation=payload
     ).on_conflict_do_nothing(index_elements=["id"]).returning(SpotObservation.id))
     if result:
+        if item.kind == "blood_pressure":
+            from bp_alerts import on_blood_pressure
+            await on_blood_pressure(db, patient, key, payload)
         return "recorded"
     previous = await db.get(SpotObservation, key)
     if previous is None or previous.observation != payload:
@@ -197,11 +208,11 @@ async def import_weights(db, client, patient, event):
         recorded += (await record(db, patient, "open_wearables", item)) == "recorded"
 
     if matched:
-        _AGGREGATE_ONLY_RETRIES.pop(window_key, None)
+        await _clear_attempts(db, window_key)
         return {"status": "spot_observations_synced", "recorded": recorded, "matched": matched}
 
-    if skipped_aggregates > 0 and _track_aggregate_only_attempt(window_key) >= _MAX_AGGREGATE_ONLY_ATTEMPTS:
-        _AGGREGATE_ONLY_RETRIES.pop(window_key, None)
+    if skipped_aggregates > 0 and await _track_aggregate_only_attempt(window_key) >= _MAX_AGGREGATE_ONLY_ATTEMPTS:
+        await _clear_attempts(db, window_key)
         return {"status": "spot_observations_synced", "recorded": 0, "matched": 0}
 
     raise HTTPException(503, "No eligible raw weight is available yet. Retry delivery.")
@@ -305,17 +316,18 @@ async def import_blood_pressure(db, client, patient, event):
         matched += 1
         recorded += (await record(db, patient, "open_wearables", item)) == "recorded"
 
-    if incomplete_or_ambiguous > 0 and _track_aggregate_only_attempt(window_key) < _MAX_AGGREGATE_ONLY_ATTEMPTS:
+    # One durable count per delivery that is still waiting on aggregates or the other half of a pair.
+    waiting = incomplete_or_ambiguous > 0 or (skipped_aggregates > 0 and not matched)
+    attempts = await _track_aggregate_only_attempt(window_key) if waiting else 0
+    if incomplete_or_ambiguous > 0 and attempts < _MAX_AGGREGATE_ONLY_ATTEMPTS:
         raise HTTPException(503, "Awaiting companion systolic/diastolic sample for cuff event. Retry delivery.")
 
     if matched:
-        _AGGREGATE_ONLY_RETRIES.pop(window_key, None)
+        await _clear_attempts(db, window_key)
         return {"status": "spot_observations_synced", "recorded": recorded, "matched": matched}
 
-    if (skipped_aggregates > 0 or incomplete_or_ambiguous > 0) and (
-        _track_aggregate_only_attempt(window_key) >= _MAX_AGGREGATE_ONLY_ATTEMPTS
-    ):
-        _AGGREGATE_ONLY_RETRIES.pop(window_key, None)
+    if waiting and attempts >= _MAX_AGGREGATE_ONLY_ATTEMPTS:
+        await _clear_attempts(db, window_key)
         return {"status": "spot_observations_synced", "recorded": 0, "matched": 0}
 
     raise HTTPException(503, "No eligible raw blood pressure pair is available yet. Retry delivery.")

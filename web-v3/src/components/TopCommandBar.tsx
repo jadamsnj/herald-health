@@ -5,19 +5,24 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  BellRing,
   Calendar,
+  CalendarClock,
+  Inbox,
+  Settings,
   Columns2,
   Eye,
   FileSpreadsheet,
-  MonitorSmartphone,
   ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
 import { BackendConnectionState } from "@/lib/api";
+import { NotificationBell } from "./NotificationBell";
+import { useBranding } from "@/lib/useBranding";
 
 interface TopCommandBarProps {
-  reportDate: string;
-  onReportDateChange: (next: string) => void;
+  reportDate?: string;
+  onReportDateChange?: (next: string) => void;
   splitEhrMode?: boolean;
   onToggleSplitEhr?: () => void;
   onOpenVisitShare?: () => void;
@@ -35,12 +40,17 @@ export function TopCommandBar({
   backend,
 }: TopCommandBarProps) {
   const pathname = usePathname();
+  const { name: clinicName } = useBranding("Clinic workspace");
 
   const navItems = [
-    { href: "/", label: "Command Center", icon: Activity },
-    { href: "/cohort", label: "Cohort & Exports", icon: FileSpreadsheet },
-    { href: "/operations", label: "Connections & Ops", icon: SlidersHorizontal },
-    { href: "/connect", label: "Patient Portal", icon: MonitorSmartphone },
+    { href: "/", label: "Worklist", icon: Activity },
+    { href: "/alerts", label: "BP Alerts", icon: BellRing },
+    { href: "/schedule", label: "Schedule & Prep", icon: CalendarClock },
+    { href: "/inbox", label: "Inbox", icon: Inbox },
+    { href: "/cohort", label: "Cohort", icon: FileSpreadsheet },
+    { href: "/operations", label: "Connections", icon: SlidersHorizontal },
+    { href: "/settings", label: "Settings", icon: Settings },
+    { href: "/admin", label: "Admin", icon: ShieldCheck },
   ];
 
   return (
@@ -57,20 +67,17 @@ export function TopCommandBar({
                 <span className="text-sm font-semibold tracking-tight text-slate-900">
                   Herald Health
                 </span>
-                <span className="rounded border border-sapphire-100 bg-sapphire-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sapphire-700">
-                  v3.0
-                </span>
               </div>
               <p className="text-[11px] text-slate-500">
-                South Jersey Sports &amp; Primary Care
+                {clinicName}
               </p>
             </div>
           </Link>
 
-          <nav className="hidden items-center gap-1 rounded-lg border border-silver-200 bg-canvas p-1 md:flex">
+          <nav className="hidden items-center gap-1 overflow-x-auto rounded-lg border border-silver-200 bg-canvas p-1 md:flex">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const active = pathname === item.href;
+              const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
               return (
                 <Link
                   key={item.href}
@@ -109,6 +116,9 @@ export function TopCommandBar({
             </span>
           )}
 
+          <NotificationBell />
+
+          {reportDate !== undefined && onReportDateChange && (
           <label className="flex items-center gap-1.5 rounded-lg border border-silver-200 bg-surface px-2.5 py-1 text-xs text-slate-700 shadow-sm">
             <Calendar className="h-3.5 w-3.5 text-sapphire-700" />
             <span className="hidden text-[11px] font-medium text-slate-500 sm:inline">
@@ -121,6 +131,7 @@ export function TopCommandBar({
               className="bg-transparent font-mono text-xs font-semibold text-slate-900 focus:outline-none"
             />
           </label>
+          )}
 
           {onToggleSplitEhr && (
             <button

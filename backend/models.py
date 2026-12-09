@@ -328,3 +328,174 @@ class MobileDeviceToken(Base):
     provider: Mapped[str] = mapped_column(String(40))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class WebhookRetryWindow(Base):
+    """Durable count of deliveries that found only aggregates or half a cuff pair for one window.
+
+    Kept in PostgreSQL (as v2.7.3 did) so the give-up threshold survives restarts and is shared by workers."""
+    __tablename__ = "webhook_retry_windows"
+    window_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+
+class DigestSubscription(Base):
+    """How one clinician receives the 7 AM worklist: in-app, email and/or text."""
+    __tablename__ = "digest_subscriptions"
+    clinician_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    channels: Mapped[List[str]] = mapped_column(JSONB, default=lambda: ["web"])
+    email: Mapped[Optional[str]] = mapped_column(String(254))
+    phone_e164: Mapped[Optional[str]] = mapped_column(String(16))
+    sms_only_when_action_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    # clinician, care_coordinator or on_call: decides who gets BP trend pings and urgent pages.
+    role: Mapped[str] = mapped_column(String(24), default="clinician")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ClinicianNotification(Base):
+    """In-app notification shown in the clinician web workspace."""
+    __tablename__ = "clinician_notifications"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_id: Mapped[str] = mapped_column(String(64), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(String(600))
+    link: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class BPAlert(Base):
+    """Blood pressure follow-up alert. urgent = one very high reading (pages on-call staff);
+    trend = 14-day pattern (soft ping to care coordinators, then a daily reminder while it persists)."""
+    __tablename__ = "bp_alerts"
+    __table_args__ = (Index("ix_bp_alert_open", "clinic_id", "status", "kind"),)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_notified_on: Mapped[Optional[date]] = mapped_column(Date)
+    details: Mapped[dict] = mapped_column(JSONB, default=dict)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    resolved_by: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+class ClinicAppointment(Base):
+    """A visit from the clinic's EHR or calendar (FHIR R4 Appointment, CSV export). Same table as the v3 extension."""
+    __tablename__ = "clinic_appointments"
+    __table_args__ = (Index("ix_appt_clinic_start", "clinic_id", "scheduled_start_utc"),)
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    clinician_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_name: Mapped[str] = mapped_column(String(160))
+    scheduled_start_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    duration_minutes: Mapped[int] = mapped_column(Integer, default=20)
+    visit_type: Mapped[str] = mapped_column(String(120), default="Follow-Up Visit")
+    fhir_status: Mapped[str] = mapped_column(String(24), default="booked")
+    room_label: Mapped[Optional[str]] = mapped_column(String(40))
+    external_source: Mapped[str] = mapped_column(String(40), default="manual")
+
+
+class PatientExternalId(Base):
+    """Links a Herald patient to their record in an EHR (FHIR Patient id or MRN) or other system."""
+    __tablename__ = "patient_external_ids"
+    clinic_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    system: Mapped[str] = mapped_column(String(200), primary_key=True)
+    value: Mapped[str] = mapped_column(String(128), primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+
+
+class StaffExternalId(Base):
+    """Links an EHR Practitioner reference to a Herald clinician id."""
+    __tablename__ = "staff_external_ids"
+    clinic_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    system: Mapped[str] = mapped_column(String(200), primary_key=True)
+    value: Mapped[str] = mapped_column(String(128), primary_key=True)
+    clinician_id: Mapped[str] = mapped_column(String(64))
+
+
+class PortalMessage(Base):
+    """One message in a patient's conversation with their clinic (patient portal)."""
+    __tablename__ = "portal_messages"
+    __table_args__ = (Index("ix_portal_thread", "clinic_id", "patient_id", "created_at"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    author_type: Mapped[str] = mapped_column(String(12))  # patient | staff
+    author_id: Mapped[str] = mapped_column(String(64))
+    author_name: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(String(4000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    read_by_patient_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    read_by_staff_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    ai_drafted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ClinicNote(Base):
+    """Clinic documentation about a patient. Shared notes appear in the patient's portal."""
+    __tablename__ = "clinic_notes"
+    __table_args__ = (Index("ix_clinic_note_patient", "clinic_id", "patient_id", "created_at"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    author_id: Mapped[str] = mapped_column(String(64))
+    author_name: Mapped[str] = mapped_column(String(160))
+    title: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(String(8000))
+    shared_with_patient: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ClinicProfile(Base):
+    """One row per clinic network, created by the Herald team. Holds branding and clinic-level settings,
+    never secrets. Each clinic runs its own deployment and database (its own "network")."""
+    __tablename__ = "clinic_profiles"
+    clinic_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(160))
+    short_name: Mapped[str] = mapped_column(String(40))
+    timezone: Mapped[str] = mapped_column(String(64))
+    accent_color: Mapped[str] = mapped_column(String(7), default="#1d4ed8")
+    logo_url: Mapped[Optional[str]] = mapped_column(String(500))
+    support_phone_e164: Mapped[Optional[str]] = mapped_column(String(20))
+    public_url: Mapped[str] = mapped_column(String(255))
+    plan: Mapped[str] = mapped_column(String(40), default="study_monthly_100")
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    bp_alert_config: Mapped[Dict] = mapped_column(JSONB, default=dict)
+    enabled_providers: Mapped[List] = mapped_column(JSONB, default=list)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AuditEvent(Base):
+    """Append-only record of who touched protected health information, for HIPAA access reviews.
+    Stores the route template and ids only, never request bodies or readings."""
+    __tablename__ = "audit_events"
+    __table_args__ = (Index("ix_audit_clinic_at", "clinic_id", "at"), Index("ix_audit_patient_at", "patient_id", "at"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    actor_type: Mapped[str] = mapped_column(String(16))
+    actor_id: Mapped[Optional[str]] = mapped_column(String(64))
+    actor_role: Mapped[Optional[str]] = mapped_column(String(24))
+    method: Mapped[str] = mapped_column(String(8))
+    route: Mapped[str] = mapped_column(String(200))
+    patient_id: Mapped[Optional[str]] = mapped_column(String(64))
+    status_code: Mapped[int] = mapped_column(Integer)
+    client_ip_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    request_id: Mapped[str] = mapped_column(String(36))
+
+
+class RateLimitBucket(Base):
+    """Fixed-window counters shared by every API worker (sign-in texts, assistant questions)."""
+    __tablename__ = "rate_limit_buckets"
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)

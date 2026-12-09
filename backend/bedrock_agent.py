@@ -70,7 +70,9 @@ STRICT REGULATORY & ACCURACY RULES:
 
 
 def model_credentials_configured():
-    return any(os.getenv(name) for name in (
+    from hipaa import phi_to_cloud_ai_allowed
+    # Without an AWS BAA, patient data stays on the offline paths in production.
+    return phi_to_cloud_ai_allowed() and any(os.getenv(name) for name in (
         "AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
         "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_WEB_IDENTITY_TOKEN_FILE",
     ))

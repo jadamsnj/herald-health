@@ -1,0 +1,267 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Activity, FileText, HeartPulse, MessageCircle, Send, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  askAssistant, ClinicNote, exchangeInvite, fmtDateTime, fmtDay, getMyData, getMyMessages, getMyNotes, HeraldError, MyData,
+  PortalMessage, requestSignInLink, sendMyMessage,
+} from "@/lib/herald";
+import { BPChart } from "@/components/BPChart";
+import { useBranding } from "@/lib/useBranding";
+import { Badge, bpTone, Button, Card, ErrorNote, Stat } from "@/components/ui/kit";
+
+type Tab = "readings" | "messages" | "notes" | "assistant";
+
+export default function PatientPortal() {
+  const [state, setState] = useState<"loading" | "signed_out" | "ready">("loading");
+  const [data, setData] = useState<MyData | null>(null);
+  const [days, setDays] = useState(30);
+  const [tab, setTab] = useState<Tab>("readings");
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try { setData(await getMyData(days)); setState("ready"); setError(null); }
+    catch (e) {
+      if (e instanceof HeraldError && e.status === 401) setState("signed_out");
+      else { setError((e as Error).message); setState("ready"); }
+    }
+  }, [days]);
+  useEffect(() => {
+    // A texted sign-in link lands here as /portal#token=...; trade it for the session cookie, then drop it from the URL.
+    const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
+    if (!token) { load(); return; }
+    history.replaceState(null, "", window.location.pathname);
+    exchangeInvite(token).catch((e) => setError((e as Error).message)).finally(load);
+  }, [load]);
+
+  if (state === "loading") return <Frame><p className="py-20 text-center text-sm text-slate-500">Loading your health summary…</p></Frame>;
+  if (state === "signed_out") return <Frame><SignIn /></Frame>;
+
+  const tabs: { id: Tab; label: string; icon: React.ElementType }[] = [
+    { id: "readings", label: "My readings", icon: HeartPulse },
+    { id: "messages", label: "Messages", icon: MessageCircle },
+    { id: "notes", label: "From my care team", icon: FileText },
+    { id: "assistant", label: "Understand my data", icon: Sparkles },
+  ];
+
+  return (
+    <Frame>
+      <nav className="mb-5 flex gap-1 overflow-x-auto rounded-xl border border-silver-200 bg-surface p-1 shadow-sm">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          return (
+            <button key={t.id} type="button" onClick={() => setTab(t.id)}
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium ${tab === t.id ? "bg-sapphire-700 text-white" : "text-slate-600 hover:bg-canvas"}`}>
+              <Icon className="h-4 w-4" /> {t.label}
+            </button>
+          );
+        })}
+      </nav>
+      <ErrorNote message={error} />
+      {tab === "readings" && data && <Readings data={data} days={days} setDays={setDays} />}
+      {tab === "messages" && <Messages />}
+      {tab === "notes" && <Notes />}
+      {tab === "assistant" && <Assistant />}
+    </Frame>
+  );
+}
+
+function Frame({ children }: { children: React.ReactNode }) {
+  const { name: clinicName } = useBranding("Your care team");
+  return (
+    <div className="min-h-screen bg-canvas">
+      <header className="border-b border-silver-200 bg-surface">
+        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sapphire-700 text-white"><ShieldCheck className="h-4 w-4" /></div>
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Herald Health</p>
+              <p className="text-[11px] text-slate-500">{clinicName}</p>
+            </div>
+          </div>
+          <Link href="/connect" className="text-sm font-medium text-sapphire-700 hover:underline">Devices &amp; sharing</Link>
+        </div>
+      </header>
+      <main className="mx-auto max-w-4xl px-4 py-6">{children}</main>
+      <footer className="mx-auto max-w-4xl px-4 pb-8 text-xs text-slate-500">
+        This portal is not monitored around the clock. For chest pain, trouble breathing, weakness or confusion, call 911.
+      </footer>
+    </div>
+  );
+}
+
+function Readings({ data, days, setDays }: { data: MyData; days: number; setDays: (d: number) => void }) {
+  const avg = data.summary.bp_average_14d;
+  const latest = data.blood_pressure[data.blood_pressure.length - 1];
+  const weight = data.weight[data.weight.length - 1];
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Blood pressure, 14-day avg" value={avg ? `${avg.systolic}/${avg.diastolic}` : "—"}
+          hint={avg ? `${avg.readings} readings` : "No recent readings"} tone={bpTone(avg?.systolic, avg?.diastolic)} />
+        <Stat label="Latest blood pressure" value={latest ? `${latest.systolic}/${latest.diastolic}` : "—"}
+          hint={latest ? fmtDateTime(latest.measured_at) : "No reading yet"} tone={bpTone(latest?.systolic, latest?.diastolic)} />
+        <Stat label="Resting heart rate, 21d" value={data.summary.resting_hr_average_21d ? `${data.summary.resting_hr_average_21d} bpm` : "—"} />
+        <Stat label="Weight" value={weight ? `${weight.weight} ${weight.unit}` : "—"} hint={weight ? fmtDay(weight.measured_at) : undefined} />
+      </div>
+      <Card className="p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-slate-900">Home blood pressure</h2>
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="rounded-lg border border-silver-200 bg-surface px-2 py-1 text-sm">
+            <option value={14}>14 days</option><option value={30}>30 days</option><option value={90}>90 days</option>
+          </select>
+        </div>
+        <BPChart points={data.blood_pressure} />
+      </Card>
+      <Card className="overflow-hidden">
+        <h2 className="flex items-center gap-2 border-b border-silver-200 px-4 py-3 text-sm font-semibold text-slate-900"><Activity className="h-4 w-4 text-slate-400" /> Daily recovery from your wearable</h2>
+        {data.recovery.length === 0 ? <p className="px-4 py-6 text-sm text-slate-500">No wearable data yet. Connect a device under Devices &amp; sharing.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-canvas text-left text-xs uppercase tracking-wide text-slate-500">
+                <tr><th className="px-4 py-2">Date</th><th className="px-4 py-2">Resting HR</th><th className="px-4 py-2">HRV</th><th className="px-4 py-2">Sleep</th><th className="px-4 py-2">Source</th></tr>
+              </thead>
+              <tbody className="divide-y divide-silver-100 tabular-nums">
+                {[...data.recovery].reverse().map((r) => (
+                  <tr key={r.date}>
+                    <td className="px-4 py-2 text-slate-700">{fmtDay(r.date)}</td>
+                    <td className="px-4 py-2">{r.resting_hr_bpm ?? "—"}{r.resting_hr_bpm ? " bpm" : ""}</td>
+                    <td className="px-4 py-2">{r.hrv_ms ?? "—"}{r.hrv_ms ? " ms" : ""}</td>
+                    <td className="px-4 py-2">{r.sleep_minutes ? `${Math.floor(r.sleep_minutes / 60)}h ${r.sleep_minutes % 60}m` : "—"}</td>
+                    <td className="px-4 py-2 text-slate-500">{r.source.replace("ow:", "")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function Messages() {
+  const [messages, setMessages] = useState<PortalMessage[]>([]);
+  const [notice, setNotice] = useState("");
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const load = useCallback(async () => {
+    try { const r = await getMyMessages(); setMessages(r.messages); setNotice(r.notice); } catch (e) { setError((e as Error).message); }
+  }, []);
+  useEffect(() => { load(); const t = setInterval(load, 30_000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages]);
+  const send = async () => {
+    if (!text.trim()) return;
+    try { await sendMyMessage(text.trim()); setText(""); load(); } catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <Card className="flex flex-col overflow-hidden">
+      <p className="border-b border-silver-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">{notice || "Messages are read during clinic hours."}</p>
+      <div className="space-y-3 overflow-y-auto px-4 py-4" style={{ maxHeight: 480 }}>
+        {messages.length === 0 && <p className="py-8 text-center text-sm text-slate-500">Send your care team a message.</p>}
+        {messages.map((m) => (
+          <div key={m.id} className={`flex ${m.author_type === "patient" ? "justify-end" : "justify-start"}`}>
+            <div className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-sm ${m.author_type === "patient" ? "rounded-br-sm bg-sapphire-700 text-white" : "rounded-bl-sm border border-silver-200 bg-canvas text-slate-800"}`}>
+              <p className="whitespace-pre-wrap">{m.body}</p>
+              <p className={`mt-1 text-[11px] ${m.author_type === "patient" ? "text-sapphire-100" : "text-slate-400"}`}>{m.author_type === "patient" ? "You" : m.author_name} · {fmtDateTime(m.created_at)}</p>
+            </div>
+          </div>
+        ))}
+        <div ref={end} />
+      </div>
+      <div className="border-t border-silver-200 p-3">
+        <ErrorNote message={error} />
+        <div className="flex gap-2">
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Write to your care team…"
+            className="flex-1 resize-none rounded-lg border border-silver-200 px-3 py-2 text-sm focus:border-sapphire-600 focus:outline-none" />
+          <Button onClick={send} disabled={!text.trim()}><Send className="h-4 w-4" /> Send</Button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function Notes() {
+  const [notes, setNotes] = useState<ClinicNote[] | null>(null);
+  useEffect(() => { getMyNotes().then((r) => setNotes(r.notes)).catch(() => setNotes([])); }, []);
+  if (!notes) return null;
+  if (notes.length === 0) return <Card className="p-8 text-center text-sm text-slate-500">Your care team has not shared any notes yet.</Card>;
+  return (
+    <div className="space-y-3">
+      {notes.map((n) => (
+        <Card key={n.id} className="p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold text-slate-900">{n.title}</h3>
+            <Badge tone="sapphire">{fmtDay(n.created_at)}</Badge>
+          </div>
+          <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{n.body}</p>
+          <p className="mt-2 text-xs text-slate-500">{n.author_name}</p>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function Assistant() {
+  const [q, setQ] = useState("");
+  const [log, setLog] = useState<{ q: string; a: string }[]>([]);
+  const [disclaimer, setDisclaimer] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ask = async (question: string) => {
+    if (!question.trim()) return;
+    setBusy(true);
+    try { const r = await askAssistant(question.trim()); setLog((l) => [...l, { q: question.trim(), a: r.answer }]); setDisclaimer(r.disclaimer); setQ(""); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  const starters = ["How has my blood pressure been lately?", "What do my numbers mean?", "What should I ask at my next visit?"];
+  return (
+    <Card className="p-4">
+      <p className="text-sm text-slate-600">Ask about your own readings. The assistant explains your numbers in plain language. For treatment questions, message your care team.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {starters.map((s) => <button key={s} type="button" onClick={() => ask(s)} className="rounded-full border border-silver-200 bg-canvas px-3 py-1 text-xs text-slate-700 hover:border-sapphire-600">{s}</button>)}
+      </div>
+      <div className="mt-4 space-y-4">
+        {log.map((x, i) => (
+          <div key={i} className="space-y-2">
+            <p className="ml-auto max-w-[80%] rounded-2xl rounded-br-sm bg-sapphire-700 px-3.5 py-2 text-sm text-white">{x.q}</p>
+            <p className="max-w-[90%] whitespace-pre-wrap rounded-2xl rounded-bl-sm border border-silver-200 bg-canvas px-3.5 py-2.5 text-sm text-slate-800">{x.a}</p>
+          </div>
+        ))}
+      </div>
+      <ErrorNote message={error} />
+      <div className="mt-4 flex gap-2">
+        <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ask(q)} placeholder="Ask a question about your data…"
+          className="flex-1 rounded-lg border border-silver-200 px-3 py-2 text-sm focus:border-sapphire-600 focus:outline-none" />
+        <Button onClick={() => ask(q)} disabled={busy || !q.trim()}><Sparkles className="h-4 w-4" /> {busy ? "Thinking…" : "Ask"}</Button>
+      </div>
+      {disclaimer && <p className="mt-3 text-xs text-slate-500">{disclaimer}</p>}
+    </Card>
+  );
+}
+
+function SignIn() {
+  const [phone, setPhone] = useState("");
+  const [sent, setSent] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    try { setSent((await requestSignInLink(phone.trim())).status); setError(null); } catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <Card className="mx-auto max-w-md p-6">
+      <h1 className="font-serif text-2xl text-slate-900">Sign in to your portal</h1>
+      <p className="mt-1 text-sm text-slate-600">Enter the mobile number your clinic has on file. We will text you a sign-in link that works for 15 minutes.</p>
+      <ErrorNote message={error} />
+      {sent ? <p className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{sent}</p> : (
+        <div className="mt-4 space-y-3">
+          <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+15555550123"
+            className="w-full rounded-lg border border-silver-200 px-3 py-2 text-sm focus:border-sapphire-600 focus:outline-none" />
+          <Button onClick={submit} disabled={!/^\+[1-9]\d{7,14}$/.test(phone.trim())} className="w-full">Text me a link</Button>
+        </div>
+      )}
+      <p className="mt-4 text-xs text-slate-500">New to Herald Health? Open the private invitation link from your clinic.</p>
+    </Card>
+  );
+}

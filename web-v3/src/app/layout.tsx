@@ -1,27 +1,24 @@
 import type { Metadata } from "next";
-import { DM_Sans, Instrument_Serif, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const dmSans = DM_Sans({
-  subsets: ["latin"],
+// Self-hosted fonts: no request to a third-party font service from clinic or patient browsers.
+const dmSans = localFont({
+  src: "./fonts/dm-sans.woff2",
   variable: "--font-dm-sans",
-  weight: ["400", "500", "600", "700"],
+  weight: "100 1000",
+  display: "swap",
 });
 
-const instrumentSerif = Instrument_Serif({
-  subsets: ["latin"],
+const instrumentSerif = localFont({
+  src: "./fonts/instrument-serif.ttf",
   variable: "--font-instrument-serif",
-  weight: ["400"],
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
-  weight: ["400", "500", "600", "700"],
+  weight: "400",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "Herald Health v3.0 — Clinical Command & Preventive Triage",
+  title: "Herald Health — Clinical Command",
   description:
     "Remote patient monitoring, 21-day personal baseline telemetry, scheduled visit prep, and prescribed wearable care.",
 };
@@ -34,7 +31,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${dmSans.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable}`}
+      className={`${dmSans.variable} ${instrumentSerif.variable}`}
     >
       <body className="min-h-screen font-sans">{children}</body>
     </html>

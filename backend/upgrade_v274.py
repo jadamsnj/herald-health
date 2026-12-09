@@ -1,14 +1,26 @@
 """Idempotent v2.7.4 schema upgrade: plan coverage authors, Cognito refresh vault, and mobile tokens."""
 import asyncio
 from sqlalchemy import text
-from models import ClinicianSession, MobileDeviceToken, SpotObservation, engine
+from models import ClinicianSession, MobileDeviceToken, SpotObservation, WebhookRetryWindow, DigestSubscription, ClinicianNotification, BPAlert, ClinicAppointment, PatientExternalId, StaffExternalId, PortalMessage, ClinicNote, ClinicProfile, AuditEvent, RateLimitBucket, Base, engine
 
 
 async def upgrade():
     async with engine.begin() as conn:
+        # A fresh database gets every table; an older one gets the missing tables and columns below.
+        await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(SpotObservation.__table__.create, checkfirst=True)
         await conn.run_sync(ClinicianSession.__table__.create, checkfirst=True)
         await conn.run_sync(MobileDeviceToken.__table__.create, checkfirst=True)
+        await conn.run_sync(WebhookRetryWindow.__table__.create, checkfirst=True)
+        await conn.run_sync(DigestSubscription.__table__.create, checkfirst=True)
+        await conn.run_sync(ClinicianNotification.__table__.create, checkfirst=True)
+        await conn.run_sync(BPAlert.__table__.create, checkfirst=True)
+        for table in (ClinicAppointment, PatientExternalId, StaffExternalId, PortalMessage, ClinicNote,
+                      ClinicProfile, AuditEvent, RateLimitBucket):
+            await conn.run_sync(table.__table__.create, checkfirst=True)
+        await conn.execute(text(
+            "ALTER TABLE digest_subscriptions ADD COLUMN IF NOT EXISTS role VARCHAR(24) NOT NULL DEFAULT 'clinician';"
+        ))
         await conn.execute(text(
             "ALTER TABLE monitoring_plan_revisions ADD COLUMN IF NOT EXISTS author_id VARCHAR(64);"
         ))
