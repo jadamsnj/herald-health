@@ -328,3 +328,14 @@ class MobileDeviceToken(Base):
     provider: Mapped[str] = mapped_column(String(40))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class WebhookRetryWindow(Base):
+    """Durable count of deliveries that found only aggregates or half a cuff pair for one window.
+
+    Kept in PostgreSQL (as v2.7.3 did) so the give-up threshold survives restarts and is shared by workers."""
+    __tablename__ = "webhook_retry_windows"
+    window_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+

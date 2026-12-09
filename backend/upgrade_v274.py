@@ -1,7 +1,7 @@
 """Idempotent v2.7.4 schema upgrade: plan coverage authors, Cognito refresh vault, and mobile tokens."""
 import asyncio
 from sqlalchemy import text
-from models import ClinicianSession, MobileDeviceToken, SpotObservation, engine
+from models import ClinicianSession, MobileDeviceToken, SpotObservation, WebhookRetryWindow, engine
 
 
 async def upgrade():
@@ -9,6 +9,7 @@ async def upgrade():
         await conn.run_sync(SpotObservation.__table__.create, checkfirst=True)
         await conn.run_sync(ClinicianSession.__table__.create, checkfirst=True)
         await conn.run_sync(MobileDeviceToken.__table__.create, checkfirst=True)
+        await conn.run_sync(WebhookRetryWindow.__table__.create, checkfirst=True)
         await conn.execute(text(
             "ALTER TABLE monitoring_plan_revisions ADD COLUMN IF NOT EXISTS author_id VARCHAR(64);"
         ))
