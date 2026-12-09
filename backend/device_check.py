@@ -77,7 +77,8 @@ async def check(db, patient: Patient, sources: List[str]) -> Dict[str, Any]:
                                "pass" if days else "waiting",
                                f"{days} day{'s' if days != 1 else ''} received, latest sync {last.astimezone(_zone()):%b %-d %-I:%M %p}" if days
                                else "Nothing received yet. Wearable data can take up to an hour after the first sync.",
-                               first, None if days else "Open the app once, keep the phone unlocked on Wi-Fi, then press Check again."))
+                               first, None if days else ("Open the WHOOP app so the band syncs, then press Check again." if source == "whoop"
+                                                         else "Open Herald Companion once, keep the phone unlocked on Wi-Fi, then press Check again.")))
         if source == "cuff":
             obs = (await db.scalars(select(SpotObservation).where(
                 SpotObservation.patient_id == patient.id, SpotObservation.origin == "companion",
