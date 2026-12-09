@@ -25,6 +25,7 @@ import {
   FlaskConical,
   MessagesSquare,
   ChevronDown,
+  Smartphone,
 } from "lucide-react";
 import { BackendConnectionState } from "@/lib/api";
 import { NotificationBell } from "./NotificationBell";
@@ -70,6 +71,7 @@ export function TopCommandBar({
     { href: "/study", label: "Study", icon: FlaskConical },
     { href: "/commons", label: "Commons", icon: MessagesSquare },
     { href: "/operations", label: "Connections", icon: SlidersHorizontal },
+    { href: "/device-test", label: "Device test", icon: Smartphone },
     { href: "/settings", label: "Settings", icon: Settings },
     { href: "/admin", label: "Admin", icon: ShieldCheck },
     { href: "/help", label: "Help", icon: HelpCircle },

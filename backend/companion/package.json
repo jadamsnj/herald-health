@@ -7,7 +7,7 @@
     "start": "expo start",
     "ios": "expo run:ios",
     "android": "expo run:android",
-    "test": "node --test flow.test.mjs bleVitalsParser.test.mjs bleSyncService.test.mjs strings.test.mjs"
+    "test": "node --test flow.test.mjs bleVitalsParser.test.mjs bleSyncService.test.mjs strings.test.mjs deviceCheck.test.mjs"
   },
   "dependencies": {
     "expo": "~54.0.33",

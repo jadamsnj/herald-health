@@ -565,3 +565,10 @@ export const commentForum = (id: string, body: string, parent_id?: string) => ca
 export const voteForum = (id: string, value: -1 | 0 | 1) => call<{ score: number; my_vote: number }>(`/api/v1/forum/items/${id}/vote`, { body: { value } });
 export const reportForum = (id: string) => call<{ reported: boolean }>(`/api/v1/forum/items/${id}/report`, { method: "POST", body: {} });
 export const removeForum = (id: string) => call<{ removed: boolean }>(`/api/v1/forum/items/${id}/remove`, { method: "POST", body: {} });
+
+// ---------- real-device test ----------
+export type DeviceCheckStep = { key: string; label: string; status: "pass" | "waiting" | "todo" | "fail"; detail: string; at: string | null; fix: string | null };
+export type DeviceCheck = { patient_id: string; name: string; checked_at: string; steps: DeviceCheckStep[]; passed: number; total: number; all_passed: boolean };
+export const getDeviceCheck = (pid: string, sources: string[]) =>
+  call<DeviceCheck>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/device-check?sources=${sources.join(",")}`);
+export const scoreNow = (pid: string) => call<{ scored: string }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/device-check/score`, { method: "POST", body: {} });

@@ -183,4 +183,8 @@ class DefinitionOfDoneTests(unittest.IsolatedAsyncioTestCase):
         mine = (await self.phone.get("/api/v1/patient/my-data", params={"days": 21})).json()
         self.assertGreaterEqual(len(mine["recovery"]), 20)
         self.assertEqual(mine["recovery"][-1]["source"], "ow:whoop")
+
+        # The real-device test page agrees: every WHOOP step has server-side proof.
+        check = (await self.client.get(f"/api/v1/doctor/patients/{patient_id}/device-check?sources=whoop")).json()
+        self.assertTrue(check["all_passed"], [s for s in check["steps"] if s["status"] != "pass"])
         return patient_id, digest.json()

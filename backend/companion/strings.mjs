@@ -2,6 +2,32 @@
 // the screen shows them through say(), which swaps in the Spanish line when the phone is set to Spanish
 // or the patient taps "Español".
 const ES = {
+  'Blood pressure cuff: take a reading, then tap Sync within a minute.':
+    'Tensiómetro: tome una lectura y toque Sincronizar antes de un minuto.',
+  'Sync blood pressure cuff':
+    'Sincronizar tensiómetro',
+  'Check what my clinic received':
+    'Ver qué recibió mi clínica',
+  'Pair this phone first.':
+    'Primero conecte este teléfono.',
+  'Sharing is stopped for this account.':
+    'Se dejó de compartir datos en esta cuenta.',
+  'The clinic has received your health data.':
+    'La clínica recibió sus datos de salud.',
+  'The clinic has not received health data from this phone yet. Keep the phone unlocked on Wi-Fi and check again in an hour.':
+    'La clínica todavía no ha recibido datos de salud de este teléfono. Deje el teléfono desbloqueado y con wifi, y vuelva a revisar en una hora.',
+  'The clinic has received your blood pressure readings.':
+    'La clínica recibió sus lecturas de presión.',
+  'The clinic has no blood pressure readings from you yet.':
+    'La clínica todavía no tiene lecturas de presión suyas.',
+  'Turn on Bluetooth and allow Herald Health to use it.':
+    'Encienda el Bluetooth y permita que Herald Health lo use.',
+  'No reading found. Take a reading on the cuff, then tap Sync within a minute.':
+    'No se encontró ninguna lectura. Tome una lectura con el tensiómetro y toque Sincronizar antes de un minuto.',
+  'Cuff reading sent to your clinic.':
+    'La lectura del tensiómetro se envió a su clínica.',
+  'No cuff found nearby. Put the cuff in pairing mode, keep it close, and try again.':
+    'No se encontró un tensiómetro cerca. Póngalo en modo de emparejamiento, manténgalo cerca e intente de nuevo.',
   'Herald Health Companion': 'Herald Health Companion',
   'Enter the code from your private clinic invitation on the phone that holds your health data.':
     'Escriba el código de su invitación privada de la clínica en el teléfono que guarda sus datos de salud.',

@@ -2,7 +2,10 @@ import React, {useEffect, useState} from 'react';
 import {Platform, ScrollView, Text, TextInput, Pressable, StyleSheet} from 'react-native';
 import SDK, {OWLogLevel} from 'open-wearables';
 import {httpsOrigin, pairPhone, startSharing, disconnect} from './flow.mjs';
-import {clearCompanionToken, storeCompanionToken} from './companionToken';
+import {clearCompanionToken, readCompanionToken, storeCompanionToken} from './companionToken';
+import {clinicStatus, syncCuff} from './deviceCheck.mjs';
+import {syncBleBloodPressureCuff} from './bleSyncService.mjs';
+import {getBleManager, requestBleRuntimePermissions} from './blePermissions';
 import {deviceLanguage, say} from './strings.mjs';
 
 const clinic = process.env.EXPO_PUBLIC_WINSLOW_URL;
@@ -15,7 +18,7 @@ export default function App() {
   const [paired, setPaired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState([]);
   const [lang, setLang] = useState(deviceLanguage());
   useEffect(() => {
     let subscription;
@@ -25,17 +28,17 @@ export default function App() {
       SDK.setLogLevel(OWLogLevel.None);
       setPaired(Boolean(SDK.getStoredCredentials().userId));
       setReady(true);
-      subscription = SDK.addListener('onAuthError', () => setMessage('Your session needs a new pairing code. Open your clinic invitation to get one.'));
+      subscription = SDK.addListener('onAuthError', () => setMessage(['Your session needs a new pairing code. Open your clinic invitation to get one.']));
     } catch {
-      setMessage('Ask your clinic for a Companion build configured for its wearable service.');
+      setMessage(['Ask your clinic for a Companion build configured for its wearable service.']);
     }
     return () => subscription?.remove();
   }, []);
 
   async function run(action) {
     setBusy(true);
-    try { setMessage(await action()); }
-    catch (e) { setMessage(e.message || say('Check the connection and try again.', 'en')); }
+    try { const result = await action(); setMessage(Array.isArray(result) ? result : [result]); }
+    catch (e) { setMessage([e.message || 'Check the connection and try again.']); }
     finally { setPaired(Boolean(SDK.getStoredCredentials().userId)); setBusy(false); }
   }
   function button(label, action) {
@@ -60,13 +63,17 @@ export default function App() {
     {paired && <>
       <Text style={styles.copy}>{say('Share selected heart rate and sleep readings from the last 21 days and future syncs. Manage access in your phone’s health settings.', lang)}</Text>
       {button('Review permissions and sync', () => startSharing(SDK, platform))}
+      <Text style={styles.copy}>{say('Blood pressure cuff: take a reading, then tap Sync within a minute.', lang)}</Text>
+      {button('Sync blood pressure cuff', async () => syncCuff({sync: syncBleBloodPressureCuff, permissions: requestBleRuntimePermissions,
+        token: await readCompanionToken(), clinic, manager: getBleManager()}))}
+      {button('Check what my clinic received', async () => clinicStatus({clinic, token: await readCompanionToken()}))}
       {button('Disconnect this phone', async () => {
         try { await disconnect(SDK, origin, platform); }
         finally { await clearCompanionToken(); }
         return 'Phone disconnected. Your clinic retains readings already received.';
       })}
     </>}
-    <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.copy}>{say(message, lang)}</Text>
+    <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.copy}>{message.map(m => say(m, lang)).join('\n')}</Text>
   </ScrollView>;
 }
 const styles = StyleSheet.create({

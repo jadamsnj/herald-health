@@ -78,6 +78,7 @@ from clinician_agent import router as agent_router
 from data_import import router as import_router
 from lab_feeds import router as lab_feeds_router
 from forum import router as forum_router
+from device_check import router as device_check_router
 
 app = FastAPI(title="Herald Health Preventive Triage & Clinical Agent API", version="2.7.4", lifespan=lifespan)
 app.middleware("http")(auth_middleware)
@@ -107,6 +108,7 @@ app.include_router(agent_router)
 app.include_router(import_router)
 app.include_router(lab_feeds_router)
 app.include_router(forum_router)
+app.include_router(device_check_router)
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=WEB_ROOT), name="assets")
 
