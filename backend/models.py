@@ -350,6 +350,8 @@ class DigestSubscription(Base):
     email: Mapped[Optional[str]] = mapped_column(String(254))
     phone_e164: Mapped[Optional[str]] = mapped_column(String(16))
     sms_only_when_action_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    # clinician, care_coordinator or on_call: decides who gets BP trend pings and urgent pages.
+    role: Mapped[str] = mapped_column(String(24), default="clinician")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -365,3 +367,20 @@ class ClinicianNotification(Base):
     link: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class BPAlert(Base):
+    """Blood pressure follow-up alert. urgent = one very high reading (pages on-call staff);
+    trend = 14-day pattern (soft ping to care coordinators, then a daily reminder while it persists)."""
+    __tablename__ = "bp_alerts"
+    __table_args__ = (Index("ix_bp_alert_open", "clinic_id", "status", "kind"),)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_notified_on: Mapped[Optional[date]] = mapped_column(Date)
+    details: Mapped[dict] = mapped_column(JSONB, default=dict)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    resolved_by: Mapped[Optional[str]] = mapped_column(String(64))

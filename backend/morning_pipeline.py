@@ -22,6 +22,7 @@ from delivery import dispatch, enabled as delivery_enabled, enqueue
 from models import DailyTriageScore, DeliveryOutbox, PipelineRun, Patient, DeviceConnection, RoundsSourcePreference, WearableHistoryRequest, SessionLocal, WearableEnrollment, get_db
 from wearables_bridge import Enrollment, reconcile
 from worklist_delivery import notify_worklist_ready
+from bp_alerts import evaluate_trends
 from workspace_auth import clinic_id, demo_mode, public_url, require_operator
 
 router = APIRouter(tags=["Daily operations"])
@@ -69,6 +70,7 @@ async def run_pipeline(db, target_date, phase):
         scored = await score_clinic_day(db, clinic, changed_day)
         if changed_day == target_date:
             scoring = scored
+    bp_trends = await evaluate_trends(db, clinic, target_date) if phase == "prepare" else None
     summaries = 0
     # Run after reconciliation, so summaries use current measurements and patient check-ins.
     if os.getenv("WINSLOW_PREGENERATE_SUMMARIES") == "true":
@@ -94,7 +96,7 @@ async def run_pipeline(db, target_date, phase):
         deliveries = sent["email"] + sent["sms"]
         failures.extend(f for f in sent["failures"] if f.get("code") != "DISABLED")
     result = {"status": "partial" if failures else "completed", "date": target_date.isoformat(), "phase": phase,
-              "wearable_patients_synced": synced, "summaries_prepared": summaries, "deliveries_queued": deliveries, "notifications_created": notifications,
+              "wearable_patients_synced": synced, "summaries_prepared": summaries, "deliveries_queued": deliveries, "notifications_created": notifications, "bp_trends": bp_trends,
               "delivery_enabled": delivery_enabled(), "failures": failures, **scoring}
     # JSONB stores dates as strings, not native dates.
     result["summary_date"] = target_date.isoformat()

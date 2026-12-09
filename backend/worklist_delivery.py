@@ -25,6 +25,7 @@ class DigestSettings(BaseModel):
     email: Optional[EmailStr] = None
     phone_e164: Optional[str] = Field(None, pattern=r"^\+[1-9][0-9]{7,14}$")
     sms_only_when_action_required: bool = True
+    role: Literal["clinician", "care_coordinator", "on_call"] = "clinician"
 
 
 def _id(*parts) -> str:
@@ -96,7 +97,8 @@ async def get_settings(request: Request, db: AsyncSession = Depends(get_db)):
     if not row or row.clinic_id != staff["clinic_id"]:
         return DigestSettings().model_dump()
     return DigestSettings(channels=row.channels, email=row.email, phone_e164=row.phone_e164,
-                          sms_only_when_action_required=row.sms_only_when_action_required).model_dump()
+                          sms_only_when_action_required=row.sms_only_when_action_required,
+                          role=row.role or "clinician").model_dump()
 
 
 @router.put("/digest-settings")

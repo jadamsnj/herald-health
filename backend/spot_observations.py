@@ -99,6 +99,9 @@ async def record(db, patient, origin, item):
         measured_at=item.measured_at, observation=payload
     ).on_conflict_do_nothing(index_elements=["id"]).returning(SpotObservation.id))
     if result:
+        if item.kind == "blood_pressure":
+            from bp_alerts import on_blood_pressure
+            await on_blood_pressure(db, patient, key, payload)
         return "recorded"
     previous = await db.get(SpotObservation, key)
     if previous is None or previous.observation != payload:
