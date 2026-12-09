@@ -51,6 +51,9 @@ class Patient(Base):
     assigned_clinician_id: Mapped[str] = mapped_column(String(64), index=True)
     tags: Mapped[List[str]] = mapped_column(JSONB, default=list)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Individual home BP goal set by a clinician; empty means the clinic default (130/80 unless changed).
+    bp_goal_systolic: Mapped[Optional[int]] = mapped_column(Integer)
+    bp_goal_diastolic: Mapped[Optional[int]] = mapped_column(Integer)
 
 
 class DailySummary(Base):
@@ -506,6 +509,7 @@ class ClinicProfile(Base):
     status: Mapped[str] = mapped_column(String(16), default="active")
     bp_alert_config: Mapped[Dict] = mapped_column(JSONB, default=dict)
     enabled_providers: Mapped[List] = mapped_column(JSONB, default=list)
+    enabled_assessments: Mapped[List] = mapped_column(JSONB, default=list)  # library keys; empty = all
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -668,6 +672,25 @@ class AssessmentAssignment(Base):
     flags: Mapped[List] = mapped_column(JSONB, default=list)
     reviewed_by: Mapped[Optional[str]] = mapped_column(String(64))
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # portal (answered by the patient) | recorded (staff entered a past result) | imported (spreadsheet)
+    source: Mapped[str] = mapped_column(String(20), default="portal")
+    source_note: Mapped[Optional[str]] = mapped_column(String(300))  # e.g. "Paper form at 2026-10 visit"
+    document_id: Mapped[Optional[str]] = mapped_column(String(64))   # scanned form, in patient_documents
+
+
+class PatientDocument(Base):
+    """A file filed in the patient's record (scanned questionnaire, outside report). Stored encrypted."""
+    __tablename__ = "patient_documents"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))  # assessment
+    filename: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(80))
+    encrypted_content: Mapped[bytes] = mapped_column(LargeBinary)
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    uploaded_by: Mapped[str] = mapped_column(String(64))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 # ---------- labs ----------

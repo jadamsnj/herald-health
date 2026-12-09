@@ -5,7 +5,13 @@ Library (in code, versioned with the app):
   colleagues with an educational grant from Pfizer; no permission is required to reproduce or use them.
 - AUDIT-C (alcohol), from the WHO AUDIT, public domain.
 - Herald forms written for the blood pressure pathway: home BP technique check, hypertension intake,
-  lifestyle check-in.
+  lifestyle check-in, sleep check (snoring and stopped breathing point to sleep apnea, a common cause of
+  hard-to-control blood pressure).
+Each clinic chooses which library forms its staff can send (admin setting; empty means all).
+
+Past results: staff can file a questionnaire the patient already did elsewhere (on paper, in the EHR) with
+its date and score or answers, optionally with the scanned form, or import many at once from a CSV. Filed
+results join the same score trends, review queue, chart and visit prep as portal answers.
 Clinics can add their own forms (admin only). Licensed instruments (PROMIS, MMAS-8, Epworth, STOP-Bang)
 are not included until the clinic confirms its license.
 
@@ -13,12 +19,17 @@ Safety: a PHQ-9 item 9 answer above "Not at all", or an intake answer reporting 
 raises an urgent flag. On-call staff are notified at once (in-app and browser push, no patient details in
 the push), a same-day task goes to the patient's clinician, and the patient sees crisis resources
 immediately. Scores and bands are shown to staff for review; they are screening results, not a diagnosis."""
+import csv
 import hashlib
+import io
+import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from cryptography.fernet import Fernet
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -27,7 +38,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bp_alerts import _recipients
 from clinic_admin import require_admin
 from delivery import enabled as delivery_enabled, enqueue
-from models import AssessmentAssignment, AssessmentForm, CareTask, ClinicianNotification, Patient, get_db
+from models import (AssessmentAssignment, AssessmentForm, CareTask, ClinicianNotification, ClinicProfile, Patient,
+                    PatientDocument, PatientExternalId, get_db)
 from patient_access import PatientDB, patient_session
 from patient_portal import _zone
 from workspace_auth import public_url, require_operator
@@ -158,6 +170,25 @@ LIBRARY: Dict[str, Dict[str, Any]] = {
                        "text": "About how many hours do you sleep on a usual night?"},
                       {"id": "stress", "type": "scale", "required": True, "min": 0, "max": 10,
                        "text": "How stressed have you felt this week? (0 = not at all, 10 = extremely)"}]},
+    "sleep_check": {"name": "Sleep check", "category": "Sleep", "minutes": 2, "version": "1",
+                    "description": "Sleep length, quality and sleep apnea warning signs. The score counts warning signs (0-4); "
+                                   "2 or more suggests asking about a sleep study.",
+                    "questions": [
+                        {"id": "hours", "type": "number", "required": True, "min": 0, "max": 16,
+                         "text": "About how many hours do you sleep on a usual night?"},
+                        {"id": "quality", "type": "choice", "required": True, "text": "How well do you usually sleep?",
+                         "options": [{"value": "good", "label": "Well"}, {"value": "fair", "label": "Okay"},
+                                     {"value": "poor", "label": "Poorly"}]},
+                        {"id": "snore", "type": "choice", "required": True, "scored": True,
+                         "text": "Do you snore loudly, or has someone told you that you do?", "options": YES_NO},
+                        {"id": "stop_breathing", "type": "choice", "required": True, "scored": True,
+                         "text": "Has anyone seen you stop breathing or choke or gasp while you sleep?", "options": YES_NO},
+                        {"id": "sleepy", "type": "choice", "required": True, "scored": True,
+                         "text": "Do you often feel tired or sleepy during the day, even after a full night's sleep?",
+                         "options": YES_NO},
+                        {"id": "doze_driving", "type": "choice", "required": True, "scored": True,
+                         "text": "Have you nodded off while driving or sitting still in the last month?", "options": YES_NO}],
+                    "bands": [(0, 1, "Few warning signs"), (2, 4, "Sleep apnea warning signs: consider a sleep study")]},
 }
 
 
@@ -234,7 +265,8 @@ def _assignment(a: AssessmentAssignment, include_answers=False):
            "assigned_by_name": a.assigned_by_name, "created_at": a.created_at.isoformat(),
            "completed_at": a.completed_at.isoformat() if a.completed_at else None,
            "score": a.score, "band": a.band, "flags": a.flags or [],
-           "reviewed_at": a.reviewed_at.isoformat() if a.reviewed_at else None}
+           "reviewed_at": a.reviewed_at.isoformat() if a.reviewed_at else None,
+           "source": a.source or "portal", "source_note": a.source_note, "document_id": a.document_id}
     if include_answers:
         out["answers"] = a.answers or {}
     return out
@@ -253,7 +285,8 @@ async def list_forms(request: Request, db: AsyncSession = Depends(get_db)):
     custom = (await db.scalars(select(AssessmentForm).where(AssessmentForm.clinic_id == staff["clinic_id"],
                                                             AssessmentForm.archived.is_(False))
                                .order_by(AssessmentForm.name))).all()
-    forms = [_public_form({"key": k, "source": "library", **v}) for k, v in LIBRARY.items()]
+    enabled = await enabled_library(db, staff["clinic_id"])
+    forms = [_public_form({"key": k, "source": "library", **v}) for k, v in LIBRARY.items() if k in enabled]
     forms += [_public_form(await get_form(db, staff["clinic_id"], f"custom:{f.id}")) for f in custom]
     return {"forms": forms}
 
@@ -336,6 +369,8 @@ async def assign(patient_id: str, payload: AssignIn, request: Request, db: Async
     form = await get_form(db, staff["clinic_id"], payload.form_key)
     if form.get("archived"):
         raise HTTPException(409, "This questionnaire is archived.")
+    if form["source"] == "library" and payload.form_key not in await enabled_library(db, staff["clinic_id"]):
+        raise HTTPException(409, "Your clinic has turned this questionnaire off. An admin can turn it on in Settings.")
     open_same = await db.scalar(select(AssessmentAssignment.id).where(
         AssessmentAssignment.patient_id == patient_id, AssessmentAssignment.form_key == payload.form_key,
         AssessmentAssignment.status == "assigned"))
@@ -484,3 +519,229 @@ async def submit(assignment_id: str, payload: AnswersIn, db: PatientDB, patient=
     return {"status": "completed",
             "message": "Thank you. Your care team will review your answers.",
             "urgent_instructions": [f["patient_text"] for f in flags]}
+
+
+# ---------- clinic library choice ----------
+
+async def enabled_library(db, clinic: str) -> List[str]:
+    profile = await db.get(ClinicProfile, clinic)
+    chosen = [k for k in (profile.enabled_assessments if profile else []) or [] if k in LIBRARY]
+    return chosen or list(LIBRARY)
+
+
+class LibraryIn(BaseModel):
+    enabled: List[str] = Field(max_length=50)
+
+
+@router.get("/api/v1/admin/assessments/library")
+async def get_library(request: Request, db: AsyncSession = Depends(get_db)):
+    staff = require_admin(request)
+    enabled = set(await enabled_library(db, staff["clinic_id"]))
+    return {"library": [{**_public_form({"key": k, "source": "library", **v}), "enabled": k in enabled}
+                        for k, v in LIBRARY.items()]}
+
+
+@router.put("/api/v1/admin/assessments/library")
+async def set_library(payload: LibraryIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Choose which library questionnaires staff can send. An empty list turns every one back on."""
+    staff = require_admin(request)
+    unknown = [k for k in payload.enabled if k not in LIBRARY]
+    if unknown:
+        raise HTTPException(422, f"Unknown questionnaires: {', '.join(unknown)}")
+    profile = await db.get(ClinicProfile, staff["clinic_id"], with_for_update=True)
+    if not profile:
+        raise HTTPException(404, "This clinic network has not been provisioned. Run provision_clinic.py.")
+    profile.enabled_assessments = list(dict.fromkeys(payload.enabled))
+    profile.updated_at = _now()
+    return await get_library(request, db)
+
+
+# ---------- past results filed by staff ----------
+
+MAX_SCAN = 10 * 1024 * 1024
+SCAN_TYPES = {"application/pdf": b"%PDF", "image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG"}
+
+
+def _doc_cipher():
+    key = os.getenv("WINSLOW_DOCUMENT_KEY") or os.getenv("WINSLOW_DELIVERY_KEY")
+    try:
+        return Fernet(key.encode())
+    except (AttributeError, ValueError) as error:
+        raise HTTPException(503, "Configure WINSLOW_DOCUMENT_KEY before uploading files.") from error
+
+
+def _completed_at(day: date) -> datetime:
+    return datetime.combine(day, datetime.min.time().replace(hour=12), _zone())
+
+
+def _score_from_total(form, total):
+    """A total typed from a paper form: must fit the form's scale; the band comes from the score."""
+    bands = form.get("bands") or []
+    if not bands:
+        raise HTTPException(422, f"{form['name']} has no score. Enter the answers instead.")
+    top = max(hi for _, hi, _ in bands)
+    if not 0 <= total <= top:
+        raise HTTPException(422, f"A {form['name']} score must be between 0 and {top:g}.")
+    return float(total), next((label for lo, hi, label in bands if lo <= total <= hi), None)
+
+
+async def file_result(db, staff, patient: Patient, form, *, completed_on: date, answers=None, total=None,
+                      note=None, source="recorded"):
+    if completed_on > datetime.now(_zone()).date():
+        raise HTTPException(422, "The date can't be in the future.")
+    if answers:
+        clean = validate_answers(form, answers)
+        total, band = score(form, clean)
+        flags = [f["flag"] for f in urgent_flags(form, clean)]
+    elif total is not None:
+        clean, flags = {}, []
+        total, band = _score_from_total(form, total)
+    else:
+        raise HTTPException(422, "Enter the score or the answers.")
+    a = AssessmentAssignment(
+        id=str(uuid.uuid4()), clinic_id=patient.clinic_id, patient_id=patient.id, form_key=form["key"],
+        form_name=form["name"], due_on=completed_on, status="completed", assigned_by=staff["clinician_id"],
+        assigned_by_name=staff.get("name") or staff["clinician_id"], created_at=_now(),
+        completed_at=_completed_at(completed_on), answers=clean, score=total, band=band, flags=flags,
+        source=source, source_note=(note or "")[:300] or None)
+    # The person filing it has seen it. A safety answer still goes to the review queue so it gets a second look.
+    if not flags:
+        a.reviewed_by, a.reviewed_at = staff["clinician_id"], _now()
+    db.add(a)
+    return a
+
+
+class RecordIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    form_key: str = Field(max_length=64)
+    completed_on: date
+    total_score: Optional[float] = Field(None, ge=0, le=1000)
+    answers: Optional[Dict[str, Any]] = None
+    note: Optional[str] = Field(None, max_length=300)
+
+
+@router.post("/api/v1/doctor/patients/{patient_id}/assessments/record", status_code=201)
+async def record_past(patient_id: str, payload: RecordIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """File a questionnaire the patient already completed (paper, EHR, another program)."""
+    staff = require_operator(request)
+    patient = await _patient(db, patient_id, staff["clinic_id"])
+    form = await get_form(db, staff["clinic_id"], payload.form_key)
+    a = await file_result(db, staff, patient, form, completed_on=payload.completed_on, answers=payload.answers,
+                          total=payload.total_score, note=payload.note)
+    await db.flush()
+    return _assignment(a)
+
+
+@router.post("/api/v1/doctor/assessments/{assignment_id}/document", status_code=201)
+async def attach_scan(assignment_id: str, request: Request, file: UploadFile = File(...),
+                      db: AsyncSession = Depends(get_db)):
+    """Attach the scanned form (PDF, JPEG or PNG, up to 10 MB) to a filed result."""
+    staff = require_operator(request)
+    a = await db.get(AssessmentAssignment, assignment_id)
+    if not a or a.clinic_id != staff["clinic_id"] or a.status != "completed":
+        raise HTTPException(404, "Completed questionnaire not found.")
+    content = await file.read(MAX_SCAN + 1)
+    if len(content) > MAX_SCAN:
+        raise HTTPException(413, "Files must be 10 MB or smaller.")
+    kind = next((t for t, magic in SCAN_TYPES.items() if content.startswith(magic)), None)
+    if not kind:
+        raise HTTPException(422, "Upload a PDF, JPEG or PNG.")
+    doc = PatientDocument(id=str(uuid.uuid4()), clinic_id=a.clinic_id, patient_id=a.patient_id, kind="assessment",
+                          filename=os.path.basename(file.filename or "form")[:200], content_type=kind,
+                          encrypted_content=_doc_cipher().encrypt(content), size_bytes=len(content),
+                          uploaded_by=staff["clinician_id"], uploaded_at=_now())
+    db.add(doc)
+    a.document_id = doc.id
+    request.state.patient_id = a.patient_id
+    return {"document_id": doc.id, "filename": doc.filename, "size_bytes": doc.size_bytes}
+
+
+@router.get("/api/v1/doctor/patient-documents/{document_id}/file")
+async def get_scan(document_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    staff = require_operator(request)
+    doc = await db.get(PatientDocument, document_id)
+    if not doc or doc.clinic_id != staff["clinic_id"]:
+        raise HTTPException(404, "File not found.")
+    request.state.patient_id = doc.patient_id
+    return Response(_doc_cipher().decrypt(doc.encrypted_content), media_type=doc.content_type,
+                    headers={"Content-Disposition": f'inline; filename="{doc.filename}"', "Cache-Control": "no-store"})
+
+
+FORM_ALIASES = {"phq9": "phq9", "phq-9": "phq9", "phq2": "phq2", "phq-2": "phq2", "gad7": "gad7", "gad-7": "gad7",
+                "auditc": "auditc", "audit-c": "auditc", "sleep": "sleep_check", "sleep_check": "sleep_check",
+                "bp_technique": "bp_technique"}
+
+
+@router.post("/api/v1/doctor/assessments/import")
+async def import_csv(request: Request, file: UploadFile = File(...), preview: bool = Form(True),
+                     db: AsyncSession = Depends(get_db)):
+    """Import past results from a spreadsheet (CSV). Columns: patient_id or mrn, form (PHQ-9, GAD-7, ...),
+    completed_on (YYYY-MM-DD or MM/DD/YYYY), score; optional item columns (phq1..phq9, gad1..gad7) and note.
+    Patients are matched by Herald id or by MRN, never by name. preview=true checks every row and saves nothing."""
+    staff = require_operator(request)
+    clinic = staff["clinic_id"]
+    raw = await file.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise HTTPException(413, "Keep the file under 2 MB (about 20,000 rows).")
+    try:
+        rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
+    except (UnicodeDecodeError, csv.Error) as error:
+        raise HTTPException(422, "Save the spreadsheet as CSV (UTF-8) and try again.") from error
+    if not rows:
+        raise HTTPException(422, "The file has no rows.")
+    rows = [{(k or "").strip().lower(): (v or "").strip() for k, v in r.items()} for r in rows]
+    if not ({"patient_id", "mrn"} & set(rows[0])) or not {"form", "completed_on"} <= set(rows[0]):
+        raise HTTPException(422, "Columns needed: patient_id or mrn, form, completed_on, and score or item answers.")
+    mrns = {r["mrn"] for r in rows if r.get("mrn")}
+    by_mrn = {}
+    if mrns:
+        for ext in (await db.scalars(select(PatientExternalId).where(PatientExternalId.clinic_id == clinic,
+                                                                    PatientExternalId.value.in_(mrns)))).all():
+            by_mrn.setdefault(ext.value, set()).add(ext.patient_id)
+    patients = {p.id: p for p in (await db.scalars(select(Patient).where(Patient.clinic_id == clinic,
+                                                                         Patient.is_active.is_(True)))).all()}
+    existing = {(a.patient_id, a.form_key, a.completed_at.astimezone(_zone()).date()) for a in (await db.scalars(
+        select(AssessmentAssignment).where(AssessmentAssignment.clinic_id == clinic,
+                                           AssessmentAssignment.status == "completed"))).all()}
+    ok, skipped = [], []
+    for n, r in enumerate(rows, start=2):  # row 1 is the header
+        try:
+            if r.get("patient_id"):
+                patient = patients.get(r["patient_id"])
+            else:
+                match = by_mrn.get(r.get("mrn", ""), set())
+                if len(match) > 1:
+                    raise ValueError("MRN matches more than one patient")
+                patient = patients.get(next(iter(match))) if match else None
+            if not patient:
+                raise ValueError("Patient not found (match by Herald id or MRN)")
+            key = FORM_ALIASES.get(r["form"].lower().replace(" ", ""), r["form"])
+            form = await get_form(db, clinic, key)
+            text = r["completed_on"]
+            day = (date.fromisoformat(text) if "-" in text
+                   else datetime.strptime(text, "%m/%d/%Y").date())
+            if (patient.id, key, day) in existing:
+                raise ValueError("Already on file for this date")
+            items = {q["id"]: int(r[q["id"]]) for q in form["questions"] if r.get(q["id"], "") != ""
+                     and q["type"] in ("choice", "scale")}
+            total = float(r["score"]) if r.get("score") else None
+            if preview:
+                if items:
+                    validate_answers(form, items)
+                elif total is not None:
+                    _score_from_total(form, total)
+                else:
+                    raise ValueError("Enter the score or the item answers")
+                if day > datetime.now(_zone()).date():
+                    raise ValueError("The date can't be in the future")
+            else:
+                async with db.begin_nested():
+                    await file_result(db, staff, patient, form, completed_on=day, answers=items or None, total=total,
+                                      note=r.get("note") or f"Imported from {file.filename or 'spreadsheet'}", source="imported")
+            existing.add((patient.id, key, day))
+            ok.append({"row": n, "patient_id": patient.id, "form": form["name"], "completed_on": day.isoformat()})
+        except HTTPException as error:
+            skipped.append({"row": n, "reason": error.detail})
+        except (ValueError, KeyError) as error:
+            skipped.append({"row": n, "reason": str(error) or "Couldn't read this row"})
+    return {"preview": preview, "ready" if preview else "imported": len(ok), "rows": ok, "skipped": skipped}

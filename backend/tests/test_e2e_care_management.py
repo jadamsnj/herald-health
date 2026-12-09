@@ -108,6 +108,21 @@ class CareManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(chart["preventive"]["next_action"], "Book visit")
         self.assertEqual((await self.client.get(f"/api/v1/doctor/patients/{uuid4()}/chart")).status_code, 404)
 
+        # Default goal 130/80; a clinician can set a personal goal (here 155/95), and clear it again.
+        self.assertEqual(chart["preventive"]["bp_target"], {"systolic": 130, "diastolic": 80})
+        half = await self.client.put(f"/api/v1/doctor/patients/{self.drifting}/bp-goal", json={"systolic": 140})
+        self.assertEqual(half.status_code, 422)
+        self.assertEqual((await self.client.put(f"/api/v1/doctor/patients/{self.drifting}/bp-goal",
+                                                json={"systolic": 160, "diastolic": 95})).status_code, 422)
+        goal = (await self.client.put(f"/api/v1/doctor/patients/{self.drifting}/bp-goal", json={"systolic": 150, "diastolic": 95})).json()
+        self.assertTrue(goal["individual"])
+        chart = (await self.client.get(f"/api/v1/doctor/patients/{self.drifting}/chart")).json()
+        self.assertEqual(chart["preventive"]["bp_target"], {"systolic": 150, "diastolic": 95})
+        home = (await self.client.get(f"/api/v1/doctor/patients/{self.drifting}/patient-view")).json()["home"]
+        self.assertEqual(home["goal"], {"systolic": 150, "diastolic": 95})
+        cleared = (await self.client.put(f"/api/v1/doctor/patients/{self.drifting}/bp-goal", json={})).json()
+        self.assertEqual((cleared["goal"], cleared["individual"]), ({"systolic": 130, "diastolic": 80}, False))
+
     async def test_tasks_templates_and_time_log(self):
         made = await self.client.post("/api/v1/doctor/tasks", json={"title": "Call about home cuff", "patient_id": self.drifting})
         self.assertEqual(made.status_code, 201, made.text)

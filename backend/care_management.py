@@ -25,7 +25,7 @@ from models import (AlertRule, BPAlert, CareTask, ClinicAppointment, ClinicianNo
                     DailyTriageScore, NoteTemplate, Patient, PatientDailyCheckIn, PortalMessage, RuleAlertEvent,
                     SpotObservation, TimeLogEntry, get_db)
 from patient_portal import _zone, patient_data
-from preventive_metrics import METRICS, daily_series, period_stats, preventive_summary
+from preventive_metrics import METRICS, bp_goal_for, daily_series, period_stats, preventive_summary
 from workspace_auth import public_url, require_operator
 
 router = APIRouter(tags=["Care management"])
@@ -90,6 +90,7 @@ async def roster(request: Request, tag: Optional[str] = None, q: Optional[str] =
                     or any(q.lower() in t.lower() for t in (p.tags or []))]
     ids = [p.id for p in patients]
     series = await daily_series(db, clinic, ids, today - timedelta(days=90), today)
+    goals = await bp_goal_for(db, clinic, patients)
     count = lambda model, *where: db.execute(select(model.patient_id, func.count()).where(
         model.clinic_id == clinic, model.patient_id.in_(ids or [""]), *where).group_by(model.patient_id))
     open_bp = dict((await count(BPAlert, BPAlert.status == "open")).all())
@@ -132,7 +133,7 @@ async def roster(request: Request, tag: Optional[str] = None, q: Optional[str] =
         sys14, dia14 = _avg(recent("systolic")), _avg(recent("diastolic"))
         preventive = preventive_summary(s, today, open_tasks=task_rows.get(p.id, []),
                                         urgent_open="urgent" in bp_open[p.id], trend_open="trend" in bp_open[p.id],
-                                        unread_messages=unread.get(p.id, 0))
+                                        unread_messages=unread.get(p.id, 0), target=goals[p.id])
         rows.append({
             "patient_id": p.id, "name": p.full_name, "age": p.age, "tags": p.tags or [],
             "assigned_clinician_id": p.assigned_clinician_id, "tier": tiers.get(p.id),
@@ -165,6 +166,24 @@ async def set_tags(patient_id: str, payload: TagsIn, request: Request, db: Async
             clean.append(tag)
     patient.tags = clean
     return {"patient_id": patient_id, "tags": clean}
+
+
+class BPGoalIn(BaseModel):
+    systolic: Optional[int] = Field(None, ge=110, le=150)
+    diastolic: Optional[int] = Field(None, ge=65, le=95)
+
+
+@router.put("/api/v1/doctor/patients/{patient_id}/bp-goal")
+async def set_bp_goal(patient_id: str, payload: BPGoalIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Set this patient's own home BP goal, or send nulls to go back to the clinic default."""
+    staff = require_operator(request)
+    patient = await _patient(db, patient_id, staff["clinic_id"])
+    if (payload.systolic is None) != (payload.diastolic is None):
+        raise HTTPException(422, "Set both numbers, or clear both to use the clinic goal.")
+    patient.bp_goal_systolic, patient.bp_goal_diastolic = payload.systolic, payload.diastolic
+    goal = (await bp_goal_for(db, staff["clinic_id"], [patient]))[patient.id]
+    return {"patient_id": patient_id, "goal": {"systolic": goal[0], "diastolic": goal[1]},
+            "individual": payload.systolic is not None}
 
 
 @router.get("/api/v1/doctor/tags")
@@ -224,7 +243,8 @@ async def chart(patient_id: str, request: Request, days: int = 30, db: AsyncSess
                     "assigned_clinician_id": patient.assigned_clinician_id},
         "preventive": preventive_summary(series, today, open_tasks=[_task(t) for t in tasks if t.status == "open"],
                                          urgent_open=any(a.kind == "urgent" and a.status == "open" for a in bp_alerts),
-                                         trend_open=any(a.kind == "trend" and a.status == "open" for a in bp_alerts)),
+                                         trend_open=any(a.kind == "trend" and a.status == "open" for a in bp_alerts),
+                                         target=(await bp_goal_for(db, clinic, [patient]))[patient.id]),
         "period_days": days, "through": today.isoformat(), "metrics": metrics, "alert_history": alert_history,
         "tasks": [_task(t) for t in tasks],
         "time_log": {"month_minutes": sum(t.minutes for t in time_rows if t.logged_on >= month_start),

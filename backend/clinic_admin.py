@@ -33,6 +33,7 @@ BP_BOUNDS = {
     "urgent_systolic": (URGENT_FLOOR[0], 220), "urgent_diastolic": (URGENT_FLOOR[1], 140), "trend_window_days": (7, 28),
     "trend_min_days": (3, 21), "elevated_mean_systolic": (115, 160), "elevated_mean_diastolic": (70, 100),
     "rising_slope_mmhg_per_day": (0.1, 5), "rising_half_delta_mmhg": (2, 30),
+    "goal_systolic": (110, 150), "goal_diastolic": (65, 95),
 }
 
 

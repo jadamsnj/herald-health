@@ -37,6 +37,8 @@ class AlertConfig:
     elevated_mean_diastolic: float = 80
     rising_slope_mmhg_per_day: float = 0.5
     rising_half_delta_mmhg: float = 5
+    goal_systolic: float = 130     # the clinic's default home BP goal; a clinician can set one per patient
+    goal_diastolic: float = 80
 
 
 def config(overrides: dict | None = None) -> AlertConfig:

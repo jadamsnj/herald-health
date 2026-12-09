@@ -13,8 +13,10 @@ import httpx
 from sqlalchemy import delete, select
 
 from main import app
-from models import (AssessmentAssignment, AssessmentForm, Base, CareTask, ClinicianNotification, DigestSubscription,
-                    Patient, PatientSession, SessionLocal, engine)
+from cryptography.fernet import Fernet
+
+from models import (AssessmentAssignment, AssessmentForm, Base, CareTask, ClinicianNotification, ClinicProfile,
+                    DigestSubscription, Patient, PatientDocument, PatientExternalId, PatientSession, SessionLocal, engine)
 
 CLINIC = "clinic_assess_validation"
 ORIGIN = "https://clinic.example"
@@ -37,7 +39,8 @@ class AssessmentTests(unittest.IsolatedAsyncioTestCase):
                                       updated_at=datetime.now(timezone.utc)))
         self.enterContext(patch.dict(os.environ, {
             "WINSLOW_AUTH_MODE": "demo", "WINSLOW_CLINIC_ID": CLINIC, "WINSLOW_CLINICIAN_ID": "dr_a",
-            "WINSLOW_CLINICIAN_NAME": "Dr. A", "WINSLOW_PUBLIC_URL": ORIGIN, "WINSLOW_DEMO_ROLE": "admin"}))
+            "WINSLOW_CLINICIAN_NAME": "Dr. A", "WINSLOW_PUBLIC_URL": ORIGIN, "WINSLOW_DEMO_ROLE": "admin",
+            "WINSLOW_DOCUMENT_KEY": Fernet.generate_key().decode()}))
         self.staff = await self.enterAsyncContext(httpx.AsyncClient(
             base_url=ORIGIN, transport=httpx.ASGITransport(app=app), headers={"Origin": ORIGIN}))
         self.portal = await self.enterAsyncContext(httpx.AsyncClient(
@@ -46,7 +49,8 @@ class AssessmentTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         async with SessionLocal.begin() as db:
-            for table in (AssessmentAssignment, AssessmentForm, CareTask, ClinicianNotification, DigestSubscription):
+            for table in (AssessmentAssignment, AssessmentForm, CareTask, ClinicianNotification, DigestSubscription,
+                          PatientDocument, PatientExternalId, ClinicProfile):
                 await db.execute(delete(table).where(table.clinic_id == CLINIC))
             await db.execute(delete(PatientSession).where(PatientSession.patient_id == self.patient))
             await db.execute(delete(Patient).where(Patient.clinic_id == CLINIC))
@@ -124,6 +128,64 @@ class AssessmentTests(unittest.IsolatedAsyncioTestCase):
             denied = await self.staff.post("/api/v1/admin/assessments/forms", json={
                 "name": "x", "questions": [{"id": "a", "text": "Question?", "type": "text"}]})
             self.assertEqual(denied.status_code, 403)
+
+    async def test_clinic_chooses_library(self):
+        now = datetime.now(timezone.utc)
+        async with SessionLocal.begin() as db:
+            db.add(ClinicProfile(clinic_id=CLINIC, display_name="Validation Clinic", short_name="VC", timezone="America/New_York",
+                                 public_url=ORIGIN, created_by="test", created_at=now, updated_at=now))
+        bad = await self.staff.put("/api/v1/admin/assessments/library", json={"enabled": ["phq9", "nope"]})
+        self.assertEqual(bad.status_code, 422)
+        lib = (await self.staff.put("/api/v1/admin/assessments/library", json={"enabled": ["phq9", "sleep_check"]})).json()
+        self.assertEqual({f["key"] for f in lib["library"] if f["enabled"]}, {"phq9", "sleep_check"})
+        forms = (await self.staff.get("/api/v1/doctor/assessments/forms")).json()["forms"]
+        self.assertEqual({f["key"] for f in forms}, {"phq9", "sleep_check"})
+        off = await self.staff.post(f"/api/v1/doctor/patients/{self.patient}/assessments", json={"form_key": "gad7"})
+        self.assertEqual(off.status_code, 409)
+        with patch.dict(os.environ, {"WINSLOW_DEMO_ROLE": "clinician"}):
+            self.assertEqual((await self.staff.get("/api/v1/admin/assessments/library")).status_code, 403)
+        await self.staff.put("/api/v1/admin/assessments/library", json={"enabled": []})
+        self.assertIn("gad7", {f["key"] for f in (await self.staff.get("/api/v1/doctor/assessments/forms")).json()["forms"]})
+
+    async def test_file_past_results_and_import(self):
+        # A paper PHQ-9 from last month, by total score, with the scanned form attached.
+        past = await self.staff.post(f"/api/v1/doctor/patients/{self.patient}/assessments/record", json={
+            "form_key": "phq9", "completed_on": "2026-11-02", "total_score": 12, "note": "Paper form at intake visit"})
+        self.assertEqual(past.status_code, 201, past.text)
+        body = past.json()
+        self.assertEqual((body["band"], body["source"], body["status"]), ("Moderate", "recorded", "completed"))
+        self.assertIsNotNone(body["reviewed_at"])
+        too_high = await self.staff.post(f"/api/v1/doctor/patients/{self.patient}/assessments/record", json={
+            "form_key": "phq9", "completed_on": "2026-11-02", "total_score": 40})
+        self.assertEqual(too_high.status_code, 422)
+        scan = b"%PDF-1.4 synthetic scan"
+        up = await self.staff.post(f"/api/v1/doctor/assessments/{body['id']}/document",
+                                   files={"file": ("phq9.pdf", scan, "application/pdf")})
+        self.assertEqual(up.status_code, 201, up.text)
+        self.assertEqual((await self.staff.get(f"/api/v1/doctor/patient-documents/{up.json()['document_id']}/file")).content, scan)
+        async with SessionLocal() as db:
+            raw = await db.scalar(select(PatientDocument.encrypted_content))
+        self.assertNotIn(b"synthetic", raw)
+
+        # A spreadsheet export: matched by MRN, never by name; preview saves nothing.
+        async with SessionLocal.begin() as db:
+            db.add(PatientExternalId(clinic_id=CLINIC, system="urn:mrn", value="MRN-100", patient_id=self.patient))
+        csv_text = ("mrn,patient_name,form,completed_on,score,gad1,gad2,gad3,gad4,gad5,gad6,gad7\n"
+                    "MRN-100,Anyone,PHQ-9,10/05/2026,8,,,,,,,\n"
+                    "MRN-100,Anyone,GAD-7,2026-10-05,,1,1,0,0,1,0,0\n"
+                    "MRN-404,Synthetic Questionnaire,PHQ-9,2026-10-05,3,,,,,,,\n"
+                    "MRN-100,Anyone,PHQ-9,2026-11-02,12,,,,,,,\n")
+        files = {"file": ("export.csv", csv_text.encode(), "text/csv")}
+        preview = (await self.staff.post("/api/v1/doctor/assessments/import", files=files, data={"preview": "true"})).json()
+        self.assertEqual(preview["ready"], 2)
+        self.assertEqual([s["row"] for s in preview["skipped"]], [4, 5])
+        async with SessionLocal() as db:
+            self.assertEqual(len((await db.scalars(select(AssessmentAssignment))).all()), 1)
+        done = (await self.staff.post("/api/v1/doctor/assessments/import", files=files, data={"preview": "false"})).json()
+        self.assertEqual(done["imported"], 2)
+        history = (await self.staff.get(f"/api/v1/doctor/patients/{self.patient}/assessments")).json()
+        self.assertEqual([t["score"] for t in history["score_trends"]["phq9"]], [8.0, 12.0])
+        self.assertEqual(history["score_trends"]["gad7"][0]["band"], "Minimal")
 
     async def test_portal_requires_patient_session(self):
         aid = await self.assign("gad7")

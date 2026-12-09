@@ -24,6 +24,15 @@ def _zone():
     return ZoneInfo(os.getenv("WINSLOW_TIMEZONE", "America/New_York"))
 
 
+async def bp_goal_for(db, clinic: str, patients):
+    """{patient_id: (systolic, diastolic)}: the patient's own goal, else the clinic default, else 130/80."""
+    from bp_alerts import clinic_config
+    cfg = await clinic_config(db, clinic)
+    default = (int(cfg.goal_systolic), int(cfg.goal_diastolic))
+    return {p.id: (p.bp_goal_systolic, p.bp_goal_diastolic) if p.bp_goal_systolic and p.bp_goal_diastolic else default
+            for p in patients}
+
+
 def _avg(values):
     values = [v for v in values if v is not None]
     return round(mean(values), 1) if values else None
@@ -127,14 +136,14 @@ def _change(values: Dict[date, float], end: date, days: int) -> Optional[float]:
 
 
 def preventive_summary(series: Dict[str, Dict[date, float]], today: date, *, open_tasks=(), urgent_open=False,
-                       trend_open=False, unread_messages=0) -> dict:
+                       trend_open=False, unread_messages=0, target=BP_TARGET) -> dict:
     """The ranked metrics for one patient, plus one suggested next action (a verb)."""
     sys_, dia = series.get("systolic", {}), series.get("diastolic", {})
     week = [d for d in sys_ if d > today - timedelta(days=7)]
     bp_7d = None if not week else {"systolic": round(mean(sys_[d] for d in week)),
                                    "diastolic": round(mean(dia[d] for d in week if d in dia)) if any(d in dia for d in week) else None,
                                    "days": len(week)}
-    at_target = None if not bp_7d else bp_7d["systolic"] < BP_TARGET[0] and (bp_7d["diastolic"] or 0) < BP_TARGET[1]
+    at_target = None if not bp_7d else bp_7d["systolic"] < target[0] and (bp_7d["diastolic"] or 0) < target[1]
     slope = _slope_per_week(sys_, today)
     recent = [v for d, v in sys_.items() if d > today - timedelta(days=14)]
     last_bp = max(sys_) if sys_ else None
@@ -150,7 +159,7 @@ def preventive_summary(series: Dict[str, Dict[date, float]], today: date, *, ope
     weight = series.get("weight", {})
 
     summary = {
-        "bp_7d": bp_7d, "bp_target": {"systolic": BP_TARGET[0], "diastolic": BP_TARGET[1]}, "bp_at_target": at_target,
+        "bp_7d": bp_7d, "bp_target": {"systolic": target[0], "diastolic": target[1]}, "bp_at_target": at_target,
         "bp_trend_per_week": slope,
         "bp_trend": None if slope is None else ("up" if slope >= 2 else "down" if slope <= -2 else "flat"),
         "bp_variability_sd": round(pstdev(recent), 1) if len(recent) >= 4 else None,
