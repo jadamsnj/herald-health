@@ -67,7 +67,11 @@ Run `python upgrade_v274.py` on existing databases. It's safe to re-run, and it 
 3. **WHOOP developer app.** Create it and add its client id and secret to Open Wearables. The live sign-in has only been exercised with fixtures.
 4. **EHR access.** Each EHR needs its own registration: an Epic backend app, an athenahealth or eCW developer account. Each one supplies a client id, and Herald needs a key pair whose public JWK is registered with the EHR.
 5. **AWS BAA.** Accept it in AWS Artifact before any real patient data or Bedrock prompts.
-6. **Paging thresholds.** Defaults are AHA (180/120 urgent, 130/80 trend). Confirm or change them.
+6. **Paging thresholds.** Defaults are AHA (180/120 urgent, 130/80 trend). Confirm or change them; each clinic can also adjust them on the Admin page.
+7. **AWS account and first clinic.** Pick the AWS account and domain, then follow [deploy-runbook.md](deploy-runbook.md) for the first clinic network (Cognito pool, RDS, ECS, Open Wearables tenant).
+8. **Consent text.** Have the authorization document reviewed (legal) before the first real patient.
+9. **Texting BAA.** Ask Telnyx for a BAA, or choose a texting vendor that signs one.
+10. **Rotate exposed credentials.** START-HERE says some local passwords were shared in chat; rotate them.
 
 ### Known gaps (code)
 - **Web UI follow-ups.** No browser push yet (the bell polls every 60 s). The Worklist and Cohort pages are the v3.1 originals and don't yet link to alerts or messages.
