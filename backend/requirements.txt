@@ -16,3 +16,4 @@ cryptography>=44
 pywebpush>=2.0,<3
 icalendar>=6,<8
 recurring-ical-events>=3.3,<4
+pypdf>=5,<8

@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     UniqueConstraint,
 )
@@ -667,3 +668,47 @@ class AssessmentAssignment(Base):
     flags: Mapped[List] = mapped_column(JSONB, default=list)
     reviewed_by: Mapped[Optional[str]] = mapped_column(String(64))
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+# ---------- labs ----------
+
+class LabDocument(Base):
+    """An uploaded lab report (PDF). The file is stored encrypted; extracted values wait as drafts until staff confirm them."""
+    __tablename__ = "lab_documents"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(200))
+    encrypted_content: Mapped[bytes] = mapped_column(LargeBinary)
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    pages: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="needs_review")  # needs_review | reviewed
+    extracted: Mapped[int] = mapped_column(Integer, default=0)
+    uploaded_by: Mapped[str] = mapped_column(String(64))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LabResult(Base):
+    """One lab value. source: ehr (FHIR Observation), pdf (extracted, confirmed by staff) or manual."""
+    __tablename__ = "lab_results"
+    __table_args__ = (Index("ix_lab_patient_code", "clinic_id", "patient_id", "code", "collected_at"),
+                      UniqueConstraint("clinic_id", "source_ref", name="uq_lab_source_ref"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    code: Mapped[str] = mapped_column(String(40))  # LOINC where known
+    name: Mapped[str] = mapped_column(String(120))
+    value: Mapped[Optional[float]] = mapped_column(Float)
+    value_text: Mapped[Optional[str]] = mapped_column(String(120))
+    unit: Mapped[Optional[str]] = mapped_column(String(40))
+    ref_low: Mapped[Optional[float]] = mapped_column(Float)
+    ref_high: Mapped[Optional[float]] = mapped_column(Float)
+    ref_text: Mapped[Optional[str]] = mapped_column(String(80))
+    flag: Mapped[Optional[str]] = mapped_column(String(8))  # L | H | N | A
+    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source: Mapped[str] = mapped_column(String(12))
+    source_ref: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(8), default="final")  # final | draft
+    document_id: Mapped[Optional[str]] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmed_by: Mapped[Optional[str]] = mapped_column(String(64))
