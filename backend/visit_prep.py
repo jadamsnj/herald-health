@@ -6,6 +6,7 @@ Schedule sources, all EHR-neutral:
 - FHIR R4 pull: SMART Backend Services (signed JWT client assertion) against the clinic's FHIR server,
   run by /api/v1/jobs/sync-schedule and by the morning pipeline.
 - CSV export from a front desk or calendar.
+- Google or Outlook calendar, read through its private iCalendar address (calendar_feeds.py).
 
 Patients and practitioners are matched through explicit external-id links. Nothing is matched by name.
 The prep brief shows missing data as missing. It never fills a gap with "stable"."""
@@ -108,14 +109,18 @@ def parse_fhir_appointment(resource: dict) -> ParsedVisit:
                        room_label=(room or None) and room[:40])
 
 
-async def store_visit(db, clinic: str, system: str, visit: ParsedVisit, source: str):
+async def store_visit(db, clinic: str, system: str, visit: ParsedVisit, source: str,
+                      clinician: Optional[tuple] = None):
+    """clinician=(id, name) pins the visit to a clinician, e.g. the owner of the calendar it came from."""
     patient_id = await db.scalar(select(PatientExternalId.patient_id).where(
         PatientExternalId.clinic_id == clinic, PatientExternalId.system == system,
         PatientExternalId.value == visit.patient_ref))
     if not patient_id:
         return {"appointment_id": visit.appointment_id, "status": "unmatched_patient", "patient_ref": visit.patient_ref}
-    clinician_id = None
-    if visit.practitioner_ref:
+    clinician_id = clinician[0] if clinician else None
+    if clinician:
+        visit = visit.model_copy(update={"practitioner_name": visit.practitioner_name or clinician[1]})
+    elif visit.practitioner_ref:
         clinician_id = await db.scalar(select(StaffExternalId.clinician_id).where(
             StaffExternalId.clinic_id == clinic, StaffExternalId.system == system,
             StaffExternalId.value == visit.practitioner_ref))
@@ -239,11 +244,15 @@ async def pull_schedule(db, clinic: str, first_day: date, days: int = 2):
 
 @router.post("/api/v1/jobs/sync-schedule")
 async def sync_schedule_job(db: AsyncSession = Depends(get_db)):
+    from calendar_feeds import sync_clinic_calendars
+    today = datetime.now(_zone()).date()
+    calendars = await sync_clinic_calendars(db, clinic_id(), today, days=2)
     try:
-        today = datetime.now(_zone()).date()
-        return await pull_schedule(db, clinic_id(), today, days=2)
+        async with db.begin_nested():
+            ehr = await pull_schedule(db, clinic_id(), today, days=2)
     except (httpx.HTTPError, KeyError, ValueError, OSError) as error:
         raise HTTPException(502, "The EHR schedule could not be retrieved. Retry later.") from error
+    return {**ehr, "calendars": calendars}
 
 
 # ---------- visit prep brief ----------

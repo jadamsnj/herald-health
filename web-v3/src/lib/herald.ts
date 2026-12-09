@@ -162,3 +162,65 @@ export const saveClinicProfile = (p: Partial<ClinicProfile>) => call<ClinicProfi
 export const getAuditLog = (patientId?: string) =>
   call<{ events: AuditEvent[] }>(`/api/v1/admin/audit?limit=200${patientId ? `&patient_id=${encodeURIComponent(patientId)}` : ""}`);
 export const getSecurityPosture = () => call<{ ready: boolean; checks: ReadinessCheck[] }>("/api/v1/admin/security-posture");
+
+// ---------- browser push ----------
+export interface PushStatus { enabled: boolean; public_key: string | null; devices: number }
+export const getPushStatus = () => call<PushStatus>("/api/v1/doctor/me/push");
+export const savePushSubscription = (sub: PushSubscriptionJSON) =>
+  call<{ status: string }>("/api/v1/doctor/me/push/subscriptions", { body: { endpoint: sub.endpoint, keys: sub.keys } });
+export const removePushSubscription = (endpoint: string) =>
+  call<{ status: string }>("/api/v1/doctor/me/push/unsubscribe", { body: { endpoint } });
+export const sendTestPush = () => call<{ sent: number; failed: number }>("/api/v1/doctor/me/push/test", { body: {} });
+
+function vapidKeyBytes(base64url: string) {
+  const padded = (base64url + "=".repeat((4 - (base64url.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(padded);
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+export function pushSupported() {
+  return typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+
+/** Asks the browser for permission and registers this device for Herald notifications. */
+export async function enableBrowserPush(publicKey: string) {
+  if (!pushSupported()) throw new HeraldError(400, "This browser can't show notifications. On iPhone, add Herald to the Home Screen first.");
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") throw new HeraldError(403, "Notifications are blocked for this site. Allow them in the browser's site settings.");
+  const registration = await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.ready;
+  const existing = await registration.pushManager.getSubscription();
+  const sub = existing || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(publicKey) });
+  await savePushSubscription(sub.toJSON());
+}
+
+export async function disableBrowserPush() {
+  if (!pushSupported()) return;
+  const registration = await navigator.serviceWorker.getRegistration("/sw.js");
+  const sub = await registration?.pushManager.getSubscription();
+  if (sub) {
+    await removePushSubscription(sub.endpoint).catch(() => undefined);
+    await sub.unsubscribe();
+  }
+}
+
+export async function browserPushActive() {
+  if (!pushSupported()) return false;
+  const registration = await navigator.serviceWorker.getRegistration("/sw.js");
+  return Boolean(await registration?.pushManager.getSubscription());
+}
+
+// ---------- Google / Outlook calendars ----------
+export interface CalendarFeed {
+  id: string; provider: "google" | "outlook" | "ics"; label: string; address: string; created_at: string;
+  last_synced_at: string | null;
+  last_result: { status?: string; detail?: string; scheduled?: number; skipped_no_mrn?: number; unmatched_mrns?: string[] };
+}
+export interface CalendarSync { scheduled: number; skipped_no_mrn: number; unmatched_mrns: string[]; cancelled: number }
+export const getCalendarFeeds = () => call<{ calendars: CalendarFeed[]; mrn_hint: string }>("/api/v1/doctor/me/calendar-feeds");
+export const addCalendarFeed = (url: string, label?: string) =>
+  call<CalendarFeed & { sync: CalendarSync }>("/api/v1/doctor/me/calendar-feeds", { body: { url, label: label || null } });
+export const syncCalendarFeed = (id: string) =>
+  call<CalendarFeed & { sync: CalendarSync }>(`/api/v1/doctor/me/calendar-feeds/${encodeURIComponent(id)}/sync`, { body: {} });
+export const removeCalendarFeed = (id: string) =>
+  call<{ status: string }>(`/api/v1/doctor/me/calendar-feeds/${encodeURIComponent(id)}`, { method: "DELETE" });

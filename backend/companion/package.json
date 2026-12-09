@@ -13,6 +13,7 @@
     "expo": "~54.0.33",
     "expo-build-properties": "~1.0.10",
     "expo-dev-client": "~6.0.12",
+    "expo-secure-store": "~15.0.8",
     "open-wearables": "git+https://github.com/the-momentum/open-wearables-react-native-sdk.git#339bd95f708fa3ef3682a98e70c106a0f82ec184",
     "react": "19.1.0",
     "react-native": "0.81.5",

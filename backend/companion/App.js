@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Platform, ScrollView, Text, TextInput, Pressable, StyleSheet} from 'react-native';
 import SDK, {OWLogLevel} from 'open-wearables';
 import {httpsOrigin, pairPhone, startSharing, disconnect} from './flow.mjs';
+import {clearCompanionToken, storeCompanionToken} from './companionToken';
 
 const clinic = process.env.EXPO_PUBLIC_WINSLOW_URL;
 const origin = process.env.EXPO_PUBLIC_OPEN_WEARABLES_URL;
@@ -48,7 +49,7 @@ export default function App() {
     <TextInput value={code} onChangeText={setCode} accessibilityLabel="Clinic pairing code"
       autoCapitalize="characters" autoCorrect={false} maxLength={40} style={styles.input}/>
     {button(paired ? 'Refresh pairing' : 'Pair this phone', async () => {
-      await pairPhone({sdk:SDK, platform, code, clinic, origin});
+      await pairPhone({sdk:SDK, platform, code, clinic, origin, storeCompanionToken});
       setCode('');
       return 'Phone paired. Review your health permissions to start sharing.';
     })}
@@ -56,7 +57,8 @@ export default function App() {
       <Text style={styles.copy}>Share selected heart rate and sleep readings from the last 21 days and future syncs. Manage access in your phone’s health settings.</Text>
       {button('Review permissions and sync', () => startSharing(SDK, platform))}
       {button('Disconnect this phone', async () => {
-        await disconnect(SDK, origin, platform);
+        try { await disconnect(SDK, origin, platform); }
+        finally { await clearCompanionToken(); }
         return 'Phone disconnected. Your clinic retains readings already received.';
       })}
     </>}

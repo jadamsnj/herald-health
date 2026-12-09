@@ -367,6 +367,42 @@ class ClinicianNotification(Base):
     link: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Set once browser push has been attempted for this notification (sent, or no device to send to).
+    pushed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class WebPushSubscription(Base):
+    """One browser or installed web app that a staff member allowed to show Herald notifications.
+    The endpoint and keys come from the browser's PushManager; they are not secrets to the push service."""
+    __tablename__ = "web_push_subscriptions"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256 of the endpoint
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_id: Mapped[str] = mapped_column(String(64), index=True)
+    endpoint: Mapped[str] = mapped_column(String(1024))
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(64))
+    user_agent: Mapped[Optional[str]] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class CalendarFeed(Base):
+    """A clinician's Google or Outlook calendar, read through its private iCalendar (ICS) address.
+    The address works like a password, so it is stored encrypted. Events are linked to patients only
+    through an MRN written in the event (matched to patient_external_ids), never by name."""
+    __tablename__ = "calendar_feeds"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_name: Mapped[str] = mapped_column(String(160))
+    provider: Mapped[str] = mapped_column(String(16))  # google | outlook | ics
+    label: Mapped[str] = mapped_column(String(80))
+    encrypted_url: Mapped[str] = mapped_column(String(4000))
+    url_hint: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_result: Mapped[Dict] = mapped_column(JSONB, default=dict)
 
 
 class BPAlert(Base):
