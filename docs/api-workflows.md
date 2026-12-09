@@ -18,6 +18,19 @@ Status as of 2026-12-09. Everything below runs end to end through HTTP in the te
 | 9 | Patient portal | `/patient/my-data`, `/patient/notes`, `/patient/messages`, `/patient/assistant`, `/portal/sign-in-link`; staff `/doctor/inbox`, `/doctor/patients/{id}/messages`, `/messages/draft`, `/notes` | `test_e2e_patient_portal` |
 | 10 | Webhook reliability | durable retry windows for aggregate-only and half-cuff deliveries | `test_retry_windows` |
 
+## Web app (web-v3)
+
+| Page | Path | What it does |
+|---|---|---|
+| BP alerts | `/alerts` | Urgent readings and 14-day patterns, with chart and resolve |
+| Schedule & prep | `/schedule` | Day's visits from the EHR or CSV import, expandable prep brief |
+| Inbox | `/inbox` | Patient threads, assistant draft (staff always sends), care team notes |
+| Settings | `/settings` | Role (clinician, care coordinator, on call) and channels (app, email, text) |
+| Bell | every page | Notifications, polled each minute, links to alerts or inbox |
+| Patient portal | `/portal` | Readings, BP chart, messages, notes shared by the clinic, data assistant, SMS sign-in |
+
+`NEXT_PUBLIC_CLINIC_NAME` sets the clinic name in the header and must be set when running `next build`. For a local demo: run `python upgrade_v274.py`, then `python seed_v1_demo.py` against a demo database, start the API on 8002 with `WINSLOW_AUTH_MODE=demo`, and run `npm run build && npm start` in web-v3.
+
 ## Rules built in
 
 - **BP alerts.** A reading at or above 180/120 opens an urgent alert. On-call staff get an in-app alert and a text page that carries no patient details. Each morning, the 14-day home pattern is checked: an average at or above 130/80, or a rising systolic slope (0.5 mmHg a day or more, with week 2 at least 5 mmHg above week 1). A match sends care coordinators a soft in-app ping, then one reminder a day. The alert closes when the pattern clears. Thresholds follow American Heart Association categories and can be changed per clinic with `WINSLOW_BP_ALERT_CONFIG`.
@@ -48,7 +61,7 @@ Run `python upgrade_v274.py` on existing databases. It's safe to re-run, and it 
 6. **Paging thresholds.** Defaults are AHA (180/120 urgent, 130/80 trend). Confirm or change them.
 
 ### Known gaps (code)
-- **Web UI.** The FastAPI pages and the Next.js app don't yet show the new APIs: notifications, alerts, prep brief, inbox and portal. A clinician-grade UI is the next big piece.
+- **Web UI follow-ups.** No browser push yet (the bell polls every 60 s). The Worklist and Cohort pages are the v3.1 originals and don't yet link to alerts or messages.
 - **Companion keychain.** `pairPhone` can store the Bluetooth token, but `App.js` still needs a keychain-backed store (`expo-secure-store`) and a native rebuild.
 - **Rate limits.** The patient assistant and `/portal/sign-in-link` have no per-IP or per-patient limits yet.
 - **Web push.** "Web notifications" are an in-app feed today. Browser push (Web Push/VAPID) is not built.
