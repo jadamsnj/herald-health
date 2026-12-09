@@ -78,3 +78,16 @@ test('a service failure keeps credentials available for retry',async()=>{
   await assert.rejects(disconnect(sdk,origin,'android',async()=>({ok:false,status:503})),/retry/);
   assert.deepEqual(calls,[['stop']]);
 });
+test('requests and stores a Companion token for Bluetooth uploads only when storage is supplied',async()=>{
+  const {sdk}=fixture();
+  const bodies=[];
+  const saved=[];
+  const request=async(url,opts)=>{bodies.push(JSON.parse(opts.body));return ok({...grant('apple'),companionToken:'herald-device-token'});};
+  await pairPhone({sdk,origin,clinic,platform:'ios',code,request});
+  assert.equal(bodies[0].include_companion_token,false);
+  await pairPhone({sdk,origin,clinic,platform:'ios',code,request,storeCompanionToken:async t=>saved.push(t)});
+  assert.equal(bodies[1].include_companion_token,true);
+  assert.deepEqual(saved,['herald-device-token']);
+  const missing=async()=>ok(grant('apple'));
+  await assert.rejects(pairPhone({sdk,origin,clinic,platform:'ios',code,request:missing,storeCompanionToken:async()=>{}}),/device token/);
+});
