@@ -125,11 +125,13 @@ class LaneCEndToEndTests(unittest.IsolatedAsyncioTestCase):
         auth = await self.enroll_and_pair()
 
         # Bluetooth cuff reading lands in the clinic's spot chart, idempotently.
-        first = await self.phone.post("/api/v1/mobile/spot-observations", json=self.cuff(), headers=auth)
+        # Same reading sent twice (one payload, so a second boundary between calls can't change measured_at).
+        reading = self.cuff()
+        first = await self.phone.post("/api/v1/mobile/spot-observations", json=reading, headers=auth)
         self.assertEqual(first.json()["status"], "recorded", first.text)
-        again = await self.phone.post("/api/v1/mobile/spot-observations", json=self.cuff(), headers=auth)
+        again = await self.phone.post("/api/v1/mobile/spot-observations", json=reading, headers=auth)
         self.assertEqual(again.json()["status"], "already_recorded")
-        self.assertEqual((await self.phone.post("/api/v1/mobile/spot-observations", json=self.cuff(systolic=150),
+        self.assertEqual((await self.phone.post("/api/v1/mobile/spot-observations", json={**reading, "systolic": 150},
                                                 headers=auth)).status_code, 409)
         self.assertEqual((await self.phone.post("/api/v1/mobile/spot-observations",
                                                 json=self.cuff("bad", 80, 90), headers=auth)).status_code, 422)
