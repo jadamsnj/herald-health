@@ -19,8 +19,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic_admin import require_admin
+from clinical_formats import READERS, detect
 from labs import MARKERS
-from models import LabResult, Patient, PatientExternalId, SpotObservation, get_db
+from models import AssessmentAssignment, LabResult, Patient, PatientExternalId, SpotObservation, get_db
 from preventive_metrics import _zone, bp_goal_for
 from workspace_auth import require_operator
 
@@ -99,7 +100,8 @@ def _flag(code: str, value: float) -> str:
 @router.post("/api/v1/admin/import/patients")
 async def import_patients(request: Request, file: UploadFile = File(...), preview: bool = Form(True),
                           default_group: str = Form("comparison"), db: AsyncSession = Depends(get_db)):
-    """One row per visit or result. Columns: mrn (required); name and age (to add a new patient); group
+    """Accepts CSV, Excel (.xlsx), HL7 v2 (ORU/ADT), FHIR R4 JSON (Bundle or resource) and C-CDA XML.
+    Spreadsheets: one row per visit or result. Columns: mrn (required); name and age (to add a new patient); group
     (enrolled or comparison, else default_group); date; systolic and diastolic (office BP); weight; and any of
     a1c, ldl, total_cholesterol, egfr, uacr, glucose. Rows for the same MRN add to one patient."""
     admin = require_admin(request)
@@ -109,7 +111,18 @@ async def import_patients(request: Request, file: UploadFile = File(...), previe
     raw = await file.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise HTTPException(413, "Keep the file under 5 MB, or split it.")
-    rows = read_table(raw, file.filename or "")
+    fmt = detect(raw, file.filename or "")
+    notes: List[str] = []
+    if fmt == "pdf":
+        raise HTTPException(422, "PDF lab reports are read one patient at a time: upload them on the patient's Labs tab.")
+    if fmt in READERS:
+        try:
+            parsed = READERS[fmt](raw)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        rows, notes = parsed.rows(), parsed.notes()
+    else:
+        rows = read_table(raw, file.filename or "")
     if not rows:
         raise HTTPException(422, "The file has no rows.")
     if "mrn" not in rows[0]:
@@ -129,8 +142,12 @@ async def import_patients(request: Request, file: UploadFile = File(...), previe
     for lab in (await db.scalars(select(LabResult).where(LabResult.clinic_id == clinic, LabResult.patient_id.in_(list(patients) or [""]),
                                                          LabResult.source == "import"))).all():
         seen.add((lab.patient_id, lab.code, lab.collected_at.astimezone(_zone()).date()))
+    for a in (await db.scalars(select(AssessmentAssignment).where(
+            AssessmentAssignment.clinic_id == clinic, AssessmentAssignment.patient_id.in_(list(patients) or [""]),
+            AssessmentAssignment.status == "completed"))).all():
+        seen.add((a.patient_id, f"assessment:{a.form_key}", a.completed_at.astimezone(_zone()).date()))
     created: Dict[str, Patient] = {}
-    counts = {"patients_new": 0, "patients_matched": 0, "office_bp": 0, "weight": 0, "labs": 0}
+    counts = {"patients_new": 0, "patients_matched": 0, "office_bp": 0, "weight": 0, "labs": 0, "assessments": 0}
     matched_ids, skipped, today = set(), [], datetime.now(_zone()).date()
     for n, r in enumerate(rows, start=2):
         try:
@@ -180,17 +197,30 @@ async def import_patients(request: Request, file: UploadFile = File(...), previe
             weight = _num(r, "weight", 50, 800)
             if weight is not None:
                 items.append(("weight", {"kind": "weight", "weight": weight, "unit": r.get("weight_unit") or "lb", "setting": "office"}, "weight"))
-            for column, code in LAB_COLUMNS.items():
+            for column, code in [*LAB_COLUMNS.items(), *((k, k[6:]) for k in r if k.startswith("loinc_"))]:
+                if code not in MARKERS:
+                    raise ValueError(f"LOINC {code} isn't a lab Herald tracks")
                 value = _num(r, column, 0, 100000)
-                if value is not None:
+                if value is not None and not any(i[0] == code for i in items):
                     items.append((code, value, "labs"))
+            for column in [k for k in r if k.startswith("score_") and r[k] != ""]:
+                items.append((f"assessment:{column[6:]}", _num(r, column, 0, 100), "assessments"))
             if not items:
-                raise ValueError("Nothing to import on this row (BP, weight or a lab)")
+                raise ValueError("Nothing to import on this row (BP, weight, a lab or a questionnaire score)")
             for kind, value, counter in items:
                 if (patient.id, kind, day) in seen:
                     continue
                 seen.add((patient.id, kind, day))
                 counts[counter] += 1
+                if counter == "assessments":
+                    from assessments import _score_from_total, file_result, get_form
+                    form = await get_form(db, clinic, kind.split(":", 1)[1])
+                    _score_from_total(form, value)  # raises ValueError if out of the form's range
+                    if not preview:
+                        async with db.begin_nested():
+                            await file_result(db, admin, patient, form, completed_on=day, total=value,
+                                              note=f"Imported from {file.filename or 'file'}", source="imported")
+                    continue
                 if preview:
                     continue
                 if counter == "labs":
@@ -198,14 +228,16 @@ async def import_patients(request: Request, file: UploadFile = File(...), previe
                     db.add(LabResult(id=str(uuid.uuid4()), clinic_id=clinic, patient_id=patient.id, code=kind, name=m["name"],
                                      value=value, unit=m["unit"], ref_low=m["range"][0], ref_high=m["range"][1],
                                      flag=_flag(kind, value), collected_at=at, source="import",
-                                     source_ref=f"{(file.filename or 'import')[:80]}:{n}", status="final", created_at=_now(),
+                                     source_ref=f"import:{patient.id}:{kind}:{day.isoformat()}", status="final", created_at=_now(),
                                      confirmed_by=admin["clinician_id"]))
                 else:
                     db.add(SpotObservation(id=uuid.uuid4().hex, clinic_id=clinic, patient_id=patient.id, measured_at=at,
                                            origin="import", observation=value))
         except ValueError as error:
             skipped.append({"row": n, "reason": str(error)})
-    return {"preview": preview, **counts, "skipped": skipped[:200], "skipped_count": len(skipped)}
+        except HTTPException as error:
+            skipped.append({"row": n, "reason": str(error.detail)})
+    return {"preview": preview, "format": fmt, **counts, "skipped": skipped[:200], "skipped_count": len(skipped), "notes": notes}
 
 
 # ---------- comparison study ----------

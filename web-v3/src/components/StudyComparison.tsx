@@ -94,7 +94,8 @@ export function PatientImportCard() {
   return (
     <Card className="mt-4 space-y-3 p-4 text-sm">
       <h2 className="font-semibold text-slate-900">Import existing patients and history</h2>
-      <p className="text-slate-600">Upload an EHR or spreadsheet export (CSV or .xlsx), one row per visit or result. Columns:
+      <p className="text-slate-600">Upload an EHR export in any standard format: HL7 v2 results (ORU), FHIR R4 JSON, C-CDA (CCD) XML, or a spreadsheet (CSV or .xlsx).
+        Herald reads patients, office BP, weight and tracked labs from each, and lists anything it didn&apos;t use. Spreadsheets need one row per visit or result, with columns:
         <code className="mx-1 rounded bg-canvas px-1">mrn</code> (required), <code className="rounded bg-canvas px-1">name</code> and
         <code className="mx-1 rounded bg-canvas px-1">age</code> for new patients, <code className="rounded bg-canvas px-1">group</code> (enrolled or comparison),
         <code className="mx-1 rounded bg-canvas px-1">date</code>, <code className="rounded bg-canvas px-1">systolic</code>/<code className="rounded bg-canvas px-1">diastolic</code> (office BP),
@@ -103,7 +104,7 @@ export function PatientImportCard() {
       <div className="flex flex-wrap items-center gap-2">
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-silver-200 px-3 py-1.5 text-slate-700 hover:bg-silver-100">
           <FileUp className="h-4 w-4" /> {file ? file.name : "Choose file"}
-          <input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only"
+          <input type="file" accept=".csv,.xlsx,.hl7,.txt,.json,.xml" className="sr-only"
             onChange={(e) => { setFile(e.target.files?.[0] || null); setResult(null); }} />
         </label>
         <select className={input} value={group} onChange={(e) => setGroup(e.target.value as "comparison" | "enrolled")} aria-label="Rows without a group">
@@ -117,6 +118,9 @@ export function PatientImportCard() {
         <div className="rounded-lg bg-canvas p-3">
           <p className="font-medium text-slate-900">{result.preview ? "Ready to import" : "Imported"}: {result.patients_new} new patients, {result.patients_matched} matched,
             {" "}{result.office_bp} office BP, {result.weight} weights, {result.labs} labs. {result.skipped_count ? `${result.skipped_count} rows skipped.` : ""}</p>
+          <p className="text-xs text-slate-500">Read as {({ hl7v2: "HL7 v2", fhir: "FHIR", ccda: "C-CDA", csv: "CSV", xlsx: "Excel" } as Record<string, string>)[result.format] || result.format}.</p>
+          {result.assessments > 0 && <p className="text-xs text-slate-600">{result.assessments} questionnaire scores filed.</p>}
+          {result.notes.length > 0 && <ul className="mt-1 text-xs text-slate-600">{result.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
           {result.skipped.length > 0 && (
             <ul className="mt-1 max-h-40 overflow-y-auto text-xs text-slate-600">
               {result.skipped.map((s) => <li key={s.row}>Row {s.row}: {s.reason}</li>)}

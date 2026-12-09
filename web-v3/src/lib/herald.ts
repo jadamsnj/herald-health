@@ -518,7 +518,7 @@ export const uploadProtocolDocument = (id: string, file: File) => { const form =
 export const getStudyMetrics = () => call<StudyMetrics>("/api/v1/doctor/study/metrics");
 
 // ---------- bulk import and comparison study ----------
-export type PatientImportResult = { preview: boolean; patients_new: number; patients_matched: number; office_bp: number; weight: number; labs: number;
+export type PatientImportResult = { preview: boolean; format: string; notes: string[]; patients_new: number; patients_matched: number; office_bp: number; weight: number; labs: number; assessments: number;
   skipped: { row: number; reason: string }[]; skipped_count: number };
 export const importPatients = (file: File, preview: boolean, defaultGroup: "enrolled" | "comparison") => {
   const form = new FormData(); form.append("file", file); form.append("preview", String(preview)); form.append("default_group", defaultGroup);
