@@ -25,28 +25,18 @@ from models import (AlertRule, BPAlert, CareTask, ClinicAppointment, ClinicianNo
                     DailyTriageScore, NoteTemplate, Patient, PatientDailyCheckIn, PortalMessage, RuleAlertEvent,
                     SpotObservation, TimeLogEntry, get_db)
 from patient_portal import _zone, patient_data
+from preventive_metrics import METRICS, daily_series, period_stats, preventive_summary
 from workspace_auth import public_url, require_operator
 
 router = APIRouter(tags=["Care management"])
 
-# metric id -> (label, unit, DailySummary column or None for home readings)
-METRICS: Dict[str, tuple] = {
-    "systolic": ("Systolic BP (daily average)", "mmHg", None),
-    "diastolic": ("Diastolic BP (daily average)", "mmHg", None),
-    "weight": ("Weight", "as reported", None),
-    "resting_hr": ("Resting heart rate", "bpm", "rhr_bpm"),
-    "hrv": ("Heart rate variability", "ms", "hrv_rmssd_ms"),
-    "sleep_minutes": ("Total sleep", "min", "total_sleep_minutes"),
-    "steps": ("Steps", "steps", "steps"),
-    "spo2": ("Blood oxygen", "%", "spo2_mean_pct"),
-    "resp_rate": ("Respiratory rate", "breaths/min", "resp_rate_brpm"),
-    "skin_temp_delta": ("Skin temperature change", "°C", "skin_temp_delta_c"),
-}
 MetricId = Literal["systolic", "diastolic", "weight", "resting_hr", "hrv", "sleep_minutes", "steps", "spo2",
                    "resp_rate", "skin_temp_delta"]
 RuleKind = Literal["above", "below", "baseline_above_pct", "baseline_below_pct"]
 Role = Literal["clinician", "care_coordinator", "on_call"]
 BASELINE_DAYS, BASELINE_MIN_DAYS = 21, 7
+
+ACTION_ORDER = ["Call", "Book visit", "Confirm reading", "Reply", "Close follow-up", "Remind to measure", "Review"]
 
 RULE_LIBRARY = [
     {"name": "HRV below baseline", "metric": "hrv", "kind": "baseline_below_pct", "value": 20, "streak_days": 2},
@@ -84,52 +74,6 @@ def _avg(values):
     return round(mean(values), 1) if values else None
 
 
-# ---------- daily metric series ----------
-
-async def daily_series(db, clinic: str, patient_ids: List[str], start: date, end: date):
-    """{patient_id: {metric: {date: value}}} for start..end inclusive, local clinic days."""
-    zone = _zone()
-    series: Dict[str, Dict[str, Dict[date, float]]] = defaultdict(lambda: defaultdict(dict))
-    if not patient_ids:
-        return series
-    rows = (await db.scalars(select(DailySummary).where(
-        DailySummary.clinic_id == clinic, DailySummary.patient_id.in_(patient_ids),
-        DailySummary.summary_date >= start, DailySummary.summary_date <= end))).all()
-    for row in rows:
-        for metric, (_, _, column) in METRICS.items():
-            if column and getattr(row, column) is not None:
-                series[row.patient_id][metric][row.summary_date] = float(getattr(row, column))
-    obs = (await db.scalars(select(SpotObservation).where(
-        SpotObservation.clinic_id == clinic, SpotObservation.patient_id.in_(patient_ids),
-        SpotObservation.measured_at >= datetime.combine(start, time.min, zone),
-        SpotObservation.measured_at < datetime.combine(end + timedelta(days=1), time.min, zone))
-        .order_by(SpotObservation.measured_at))).all()
-    bp = defaultdict(lambda: defaultdict(list))
-    for o in obs:
-        day = o.measured_at.astimezone(zone).date()
-        kind = o.observation.get("kind")
-        if kind == "blood_pressure":
-            bp[o.patient_id][day].append((o.observation["systolic"], o.observation["diastolic"]))
-        elif kind == "weight" and o.observation.get("weight") is not None:
-            series[o.patient_id]["weight"][day] = float(o.observation["weight"])  # last reading of the day
-    for pid, days in bp.items():
-        for day, readings in days.items():
-            series[pid]["systolic"][day] = round(mean(r[0] for r in readings), 1)
-            series[pid]["diastolic"][day] = round(mean(r[1] for r in readings), 1)
-    return series
-
-
-def period_stats(values: Dict[date, float], end: date, days: int):
-    current = [v for d, v in values.items() if end - timedelta(days=days - 1) <= d <= end]
-    prior = [v for d, v in values.items() if end - timedelta(days=2 * days - 1) <= d <= end - timedelta(days=days)]
-    cur, prev = _avg(current), _avg(prior)
-    latest_day = max(values) if values else None
-    return {"latest": None if latest_day is None else {"date": latest_day.isoformat(), "value": values[latest_day]},
-            "average": cur, "previous_average": prev, "days_with_data": len(current),
-            "change_pct": round((cur - prev) / prev * 100, 1) if cur is not None and prev else None,
-            "min": min(current) if current else None, "max": max(current) if current else None}
-
-
 # ---------- roster ----------
 
 @router.get("/api/v1/doctor/patients/roster")
@@ -145,7 +89,7 @@ async def roster(request: Request, tag: Optional[str] = None, q: Optional[str] =
         patients = [p for p in patients if q.lower() in p.full_name.lower()
                     or any(q.lower() in t.lower() for t in (p.tags or []))]
     ids = [p.id for p in patients]
-    series = await daily_series(db, clinic, ids, today - timedelta(days=13), today)
+    series = await daily_series(db, clinic, ids, today - timedelta(days=90), today)
     count = lambda model, *where: db.execute(select(model.patient_id, func.count()).where(
         model.clinic_id == clinic, model.patient_id.in_(ids or [""]), *where).group_by(model.patient_id))
     open_bp = dict((await count(BPAlert, BPAlert.status == "open")).all())
@@ -153,6 +97,14 @@ async def roster(request: Request, tag: Optional[str] = None, q: Optional[str] =
     unread = dict((await count(PortalMessage, PortalMessage.author_type == "patient",
                                PortalMessage.read_by_staff_at.is_(None))).all())
     tasks = dict((await count(CareTask, CareTask.status == "open")).all())
+    task_rows = defaultdict(list)
+    for t in (await db.scalars(select(CareTask).where(CareTask.clinic_id == clinic, CareTask.status == "open",
+                                                      CareTask.patient_id.in_(ids or [""])))).all():
+        task_rows[t.patient_id].append({"due_on": t.due_on.isoformat()})
+    bp_open = defaultdict(set)
+    for pid, kind in (await db.execute(select(BPAlert.patient_id, BPAlert.kind).where(
+            BPAlert.clinic_id == clinic, BPAlert.status == "open", BPAlert.patient_id.in_(ids or [""])))).all():
+        bp_open[pid].add(kind)
     tiers = {}
     for row in (await db.execute(select(DailyTriageScore.patient_id, DailyTriageScore.tier, DailyTriageScore.summary_date)
                                  .where(DailyTriageScore.clinic_id == clinic, DailyTriageScore.patient_id.in_(ids or [""]),
@@ -176,19 +128,24 @@ async def roster(request: Request, tag: Optional[str] = None, q: Optional[str] =
         latest = lambda m: (lambda v: None if not v else v[max(v)])(s.get(m, {}))
         week = lambda m: _avg(v for d, v in s.get(m, {}).items() if d >= today - timedelta(days=6))
         syncs = [t for t in (last_sync.get(p.id), last_reading.get(p.id)) if t]
-        sys14 = _avg(s.get("systolic", {}).values())
-        dia14 = _avg(s.get("diastolic", {}).values())
+        recent = lambda m: [v for d, v in s.get(m, {}).items() if d > today - timedelta(days=14)]
+        sys14, dia14 = _avg(recent("systolic")), _avg(recent("diastolic"))
+        preventive = preventive_summary(s, today, open_tasks=task_rows.get(p.id, []),
+                                        urgent_open="urgent" in bp_open[p.id], trend_open="trend" in bp_open[p.id],
+                                        unread_messages=unread.get(p.id, 0))
         rows.append({
             "patient_id": p.id, "name": p.full_name, "age": p.age, "tags": p.tags or [],
             "assigned_clinician_id": p.assigned_clinician_id, "tier": tiers.get(p.id),
             "bp_avg_14d": None if sys14 is None else {"systolic": round(sys14), "diastolic": round(dia14)},
-            "bp_days_14d": len(s.get("systolic", {})),
+            "bp_days_14d": len(recent("systolic")), **preventive,
             "resting_hr": latest("resting_hr"), "hrv": latest("hrv"), "sleep_minutes": latest("sleep_minutes"),
             "steps_7d": week("steps"), "weight": latest("weight"), "spo2": latest("spo2"),
             "last_data_at": max(syncs).isoformat() if syncs else None,
             "open_alerts": open_bp.get(p.id, 0) + open_rules.get(p.id, 0), "unread_messages": unread.get(p.id, 0),
             "open_tasks": tasks.get(p.id, 0), "next_visit": next_visit.get(p.id),
         })
+    rank = {a: i for i, a in enumerate(ACTION_ORDER)}
+    rows.sort(key=lambda r: (rank.get(r["next_action"], len(rank)), -(r["followup_overdue_days"] or 0), r["name"]))
     return {"as_of": today.isoformat(), "patients": rows,
             "columns": {m: {"label": l, "unit": u} for m, (l, u, _) in METRICS.items()}}
 
@@ -230,7 +187,7 @@ async def chart(patient_id: str, request: Request, days: int = 30, db: AsyncSess
         raise HTTPException(422, "Choose 7, 14, 30 or 90 days.")
     clinic, today = staff["clinic_id"], _today()
     patient = await _patient(db, patient_id, clinic)
-    series = (await daily_series(db, clinic, [patient_id], today - timedelta(days=2 * days - 1), today)).get(patient_id, {})
+    series = (await daily_series(db, clinic, [patient_id], today - timedelta(days=max(2 * days - 1, 90)), today)).get(patient_id, {})
     metrics = {}
     for metric, (label, unit, _) in METRICS.items():
         values = series.get(metric, {})
@@ -265,6 +222,9 @@ async def chart(patient_id: str, request: Request, days: int = 30, db: AsyncSess
     return {
         "patient": {"patient_id": patient.id, "name": patient.full_name, "age": patient.age, "tags": patient.tags or [],
                     "assigned_clinician_id": patient.assigned_clinician_id},
+        "preventive": preventive_summary(series, today, open_tasks=[_task(t) for t in tasks if t.status == "open"],
+                                         urgent_open=any(a.kind == "urgent" and a.status == "open" for a in bp_alerts),
+                                         trend_open=any(a.kind == "trend" and a.status == "open" for a in bp_alerts)),
         "period_days": days, "through": today.isoformat(), "metrics": metrics, "alert_history": alert_history,
         "tasks": [_task(t) for t in tasks],
         "time_log": {"month_minutes": sum(t.minutes for t in time_rows if t.logged_on >= month_start),

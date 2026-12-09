@@ -224,3 +224,76 @@ export const syncCalendarFeed = (id: string) =>
   call<CalendarFeed & { sync: CalendarSync }>(`/api/v1/doctor/me/calendar-feeds/${encodeURIComponent(id)}/sync`, { body: {} });
 export const removeCalendarFeed = (id: string) =>
   call<{ status: string }>(`/api/v1/doctor/me/calendar-feeds/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+// ---------- care management: roster, chart, tags, tasks, templates, time log, signals ----------
+export interface RosterRow {
+  patient_id: string; name: string; age: number; tags: string[]; assigned_clinician_id: string; tier: string | null;
+  bp_avg_14d: { systolic: number; diastolic: number } | null; bp_days_14d: number;
+  resting_hr: number | null; hrv: number | null; sleep_minutes: number | null; steps_7d: number | null;
+  weight: number | null; spo2: number | null; last_data_at: string | null;
+  open_alerts: number; unread_messages: number; open_tasks: number; next_visit: string | null;
+}
+export const getRoster = (tag?: string) =>
+  call<{ as_of: string; patients: RosterRow[] }>(`/api/v1/doctor/patients/roster${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`);
+export const getTags = () => call<{ tags: { tag: string; patients: number }[] }>("/api/v1/doctor/tags");
+export const setPatientTags = (pid: string, tags: string[]) =>
+  call<{ tags: string[] }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/tags`, { method: "PUT", body: { tags } });
+
+export interface MetricCard {
+  label: string; unit: string; latest: { date: string; value: number } | null; average: number | null;
+  previous_average: number | null; change_pct: number | null; days_with_data: number; min: number | null; max: number | null;
+  series: { date: string; value: number }[];
+}
+export interface CareTask {
+  id: string; patient_id: string | null; patient_name?: string | null; title: string; detail: string | null;
+  assignee_id: string; assignee_name: string; due_on: string; status: "open" | "done"; source: string; overdue?: boolean;
+}
+export interface TimeEntry { id: string; logged_on: string; minutes: number; activity: string; note: string | null; staff_name: string }
+export interface AlertHistoryItem { id: string; type: string; name: string; status: string; at: string; detail: Record<string, unknown> }
+export interface PatientChart {
+  patient: { patient_id: string; name: string; age: number; tags: string[]; assigned_clinician_id: string };
+  period_days: number; through: string; metrics: Record<string, MetricCard>; alert_history: AlertHistoryItem[];
+  tasks: CareTask[]; time_log: { month_minutes: number; entries: TimeEntry[] };
+  journal: { date: string; energy: number | null; stress: number | null; symptoms: string[]; lifestyle: string[]; note: string | null }[];
+  visits: { appointment_id: string; start: string; visit_type: string; status: string; clinician_name: string }[];
+}
+export const getPatientChart = (pid: string, days = 30) =>
+  call<PatientChart>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/chart?days=${days}`);
+export const getPatientView = (pid: string) =>
+  call<MyData & { patient_name: string }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/patient-view`);
+
+export const getTasks = (scope: "mine" | "all" = "mine", status: "open" | "done" = "open", patientId?: string) =>
+  call<{ tasks: CareTask[] }>(`/api/v1/doctor/tasks?scope=${scope}&status=${status}${patientId ? `&patient_id=${encodeURIComponent(patientId)}` : ""}`);
+export const createTask = (t: { title: string; patient_id?: string | null; due_on?: string; detail?: string }) =>
+  call<CareTask>("/api/v1/doctor/tasks", { body: t });
+export const completeTask = (id: string) => call<CareTask>(`/api/v1/doctor/tasks/${encodeURIComponent(id)}/complete`, { body: {} });
+
+export interface NoteTemplateItem { id: string; name: string; category: string | null; title: string; body: string; team_shared: boolean; author_name: string }
+export const getNoteTemplates = () => call<{ templates: NoteTemplateItem[] }>("/api/v1/doctor/note-templates");
+export const createNoteTemplate = (t: { name: string; category?: string; title: string; body: string; team_shared: boolean }) =>
+  call<NoteTemplateItem>("/api/v1/doctor/note-templates", { body: t });
+
+export const logTime = (pid: string, e: { minutes: number; activity: string; note?: string }) =>
+  call<TimeEntry>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/time-log`, { body: e });
+
+export type RuleKind = "above" | "below" | "baseline_above_pct" | "baseline_below_pct";
+export interface AlertRuleIn {
+  name: string; metric: string; kind: RuleKind; value: number; streak_days: number; tag?: string | null;
+  notify_role?: StaffRole; create_task?: boolean; enabled?: boolean;
+}
+export interface AlertRuleItem extends AlertRuleIn { id: string; metric_label: string; unit: string }
+export const getAlertRules = () =>
+  call<{ rules: AlertRuleItem[]; library: AlertRuleIn[]; metrics: { id: string; label: string; unit: string }[] }>("/api/v1/doctor/alert-rules");
+export const createAlertRule = (r: AlertRuleIn) => call<AlertRuleItem>("/api/v1/admin/alert-rules", { body: r });
+export const updateAlertRule = (id: string, r: AlertRuleIn) => call<AlertRuleItem>(`/api/v1/admin/alert-rules/${encodeURIComponent(id)}`, { method: "PUT", body: r });
+export const deleteAlertRule = (id: string) => call<{ status: string }>(`/api/v1/admin/alert-rules/${encodeURIComponent(id)}`, { method: "DELETE" });
+export interface RuleAlertItem { id: string; rule_id: string; rule_name: string; patient_id: string; patient_name: string; on_date: string; value: number; detail: string; status: string }
+export const getRuleAlerts = (status: "open" | "acknowledged" = "open") => call<{ alerts: RuleAlertItem[] }>(`/api/v1/doctor/rule-alerts?status=${status}`);
+export const acknowledgeRuleAlert = (id: string) => call<{ status: string }>(`/api/v1/doctor/rule-alerts/${encodeURIComponent(id)}/acknowledge`, { body: {} });
+
+export function patientHref(pid: string) { return `/patient?id=${encodeURIComponent(pid)}`; }
+export function fmtMetric(value: number | null | undefined, unit?: string) {
+  if (value == null) return "—";
+  if (unit === "min") return `${Math.floor(value / 60)}h ${Math.round(value % 60)}m`;
+  return `${Number.isInteger(value) ? value : value.toFixed(1)}`;
+}

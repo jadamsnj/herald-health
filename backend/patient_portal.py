@@ -79,7 +79,40 @@ async def patient_data(db, patient: Patient, days: int = 30):
         if any(d.rhr_bpm is not None for d in baseline) else None,
     }
     return {"days": days, "through": today.isoformat(), "summary": summary, "blood_pressure": bp,
-            "weight": weight, "recovery": recovery}
+            "weight": weight, "recovery": recovery, "home": home_card(bp, today)}
+
+
+def home_card(bp, today):
+    """The portal's first screen: one number (this week's BP average), the goal, one next step, and
+    progress in days. Plain words, written for a 6th-grade reading level."""
+    week_start = (today - timedelta(days=6)).isoformat()
+    week = [r for r in bp if r["measured_at"][:10] >= week_start]
+    days_done = len({r["measured_at"][:10] for r in week})
+    measured_today = any(r["measured_at"][:10] == today.isoformat() for r in bp)
+    average = None if not week else {"systolic": round(mean(r["systolic"] for r in week)),
+                                     "diastolic": round(mean(r["diastolic"] for r in week))}
+    at_goal = None if not average else average["systolic"] < 130 and average["diastolic"] < 80
+    very_high = [r for r in week if r["systolic"] >= 180 or r["diastolic"] >= 120]
+    if not bp:
+        step = "Take your first blood pressure reading today. Sit quietly for 5 minutes first."
+    elif not measured_today:
+        step = "Take today's readings: 2 in the morning and 2 in the evening."
+    elif days_done < 7:
+        step = "Nice work today. Take your readings again tomorrow morning."
+    else:
+        step = "You measured every day this week. Keep it up."
+    if not average:
+        status = "No readings this week yet."
+    elif at_goal:
+        status = "Your average is at your goal."
+    else:
+        status = "Your average is above your goal. Your care team reviews your readings every morning."
+    notice = None
+    if very_high:
+        notice = ("You had a very high reading. Your care team was alerted right away and will contact you. "
+                  "If you have chest pain, trouble breathing, weakness, or trouble speaking, call 911 now.")
+    return {"week_average": average, "goal": {"systolic": 130, "diastolic": 80}, "at_goal": at_goal,
+            "days_measured": days_done, "days_in_week": 7, "status": status, "next_step": step, "alert_notice": notice}
 
 
 @router.get("/api/v1/patient/my-data")

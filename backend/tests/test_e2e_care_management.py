@@ -73,6 +73,14 @@ class CareManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(drifting["bp_avg_14d"], {"systolic": 144, "diastolic": 89})
         self.assertEqual(drifting["hrv"], 42)
         self.assertEqual(rows[self.steady]["bp_avg_14d"], None)  # missing stays missing
+        # Ranked preventive metrics and one next action per row; the row needing a visit comes first.
+        self.assertEqual(roster["patients"][0]["patient_id"], self.drifting)
+        self.assertEqual((drifting["bp_7d"]["systolic"], drifting["bp_at_target"], drifting["bp_trend"]), (150, False, "up"))
+        self.assertEqual((drifting["reading_days_30"], drifting["days_since_reading"]), (20, 0))
+        self.assertEqual(drifting["next_action"], "Book visit")
+        self.assertEqual(drifting["steps_7d"], 6000)
+        steady = rows[self.steady]
+        self.assertEqual((steady["bp_7d"], steady["days_since_reading"], steady["next_action"]), (None, None, "Remind to measure"))
 
         tagged = await self.client.put(f"/api/v1/doctor/patients/{self.steady}/tags",
                                        json={"tags": [" Post-op ", "post-op", "Hypertension"]})
@@ -93,6 +101,11 @@ class CareManagementTests(unittest.IsolatedAsyncioTestCase):
         view = (await self.client.get(f"/api/v1/doctor/patients/{self.drifting}/patient-view")).json()
         self.assertEqual(view["patient_name"], "Synthetic Drifting")
         self.assertEqual(len(view["blood_pressure"]), 20)
+        home = view["home"]
+        self.assertEqual((home["week_average"], home["days_measured"], home["at_goal"]), ({"systolic": 150, "diastolic": 92}, 7, False))
+        self.assertIn("above your goal", home["status"])
+        self.assertIsNone(home["alert_notice"])
+        self.assertEqual(chart["preventive"]["next_action"], "Book visit")
         self.assertEqual((await self.client.get(f"/api/v1/doctor/patients/{uuid4()}/chart")).status_code, 404)
 
     async def test_tasks_templates_and_time_log(self):

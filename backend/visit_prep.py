@@ -28,7 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models import (BPAlert, ClinicAppointment, DailySummary, DailyTriageScore, DeviceConnection, Patient,
+from models import (BPAlert, CareTask, ClinicAppointment, DailySummary, DailyTriageScore, DeviceConnection, Patient,
                     PatientDailyCheckIn, PatientExternalId, SpotObservation, StaffExternalId, get_db)
 from workspace_auth import clinic_id, require_operator
 
@@ -290,7 +290,38 @@ async def prep_brief(db, patient: Patient, visit_date: date):
         o = bp[0].observation
         bp_block["latest"] = {"systolic": o["systolic"], "diastolic": o["diastolic"],
                               "measured_at": bp[0].measured_at.isoformat(), "source": o.get("source", {}).get("provider")}
+    # Lead with the 7-day home average, the change since the last visit, and open follow-ups.
+    week = [r for r in bp if r.measured_at >= day_end - timedelta(days=7)]
+    bp_block["average_7d"] = None if not week else {
+        "systolic": round(mean(r.observation["systolic"] for r in week)),
+        "diastolic": round(mean(r.observation["diastolic"] for r in week)),
+        "days": len({r.measured_at.astimezone(zone).date() for r in week})}
+    last_visit = await db.scalar(select(ClinicAppointment).where(
+        ClinicAppointment.patient_id == patient.id, ClinicAppointment.fhir_status != "cancelled",
+        ClinicAppointment.scheduled_start_utc < datetime.combine(visit_date, time.min, zone))
+        .order_by(ClinicAppointment.scheduled_start_utc.desc()).limit(1))
+    bp_block["since_last_visit"] = None
+    if last_visit:
+        before = (await db.scalars(select(SpotObservation).where(
+            SpotObservation.patient_id == patient.id, SpotObservation.clinic_id == patient.clinic_id,
+            SpotObservation.measured_at >= last_visit.scheduled_start_utc - timedelta(days=7),
+            SpotObservation.measured_at < last_visit.scheduled_start_utc))).all()
+        before = [r.observation["systolic"] for r in before if r.observation.get("kind") == "blood_pressure"]
+        bp_block["since_last_visit"] = {
+            "last_visit": last_visit.scheduled_start_utc.astimezone(zone).date().isoformat(),
+            "systolic_then": round(mean(before)) if before else None,
+            "systolic_change": (bp_block["average_7d"]["systolic"] - round(mean(before)))
+            if before and bp_block["average_7d"] else None}
+    followups = (await db.scalars(select(CareTask).where(CareTask.patient_id == patient.id, CareTask.status == "open")
+                                  .order_by(CareTask.due_on))).all()
     talking_points = []
+    if bp_block["average_7d"]:
+        a = bp_block["average_7d"]
+        talking_points.append(f"7-day home average {a['systolic']}/{a['diastolic']} on {a['days']} days "
+                              f"({'at' if a['systolic'] < 130 and a['diastolic'] < 80 else 'above'} the 130/80 target).")
+    for task in followups:
+        overdue = (visit_date - task.due_on).days
+        talking_points.append(f"Open follow-up: {task.title}" + (f" ({overdue} days overdue)." if overdue > 0 else "."))
     for alert in alerts:
         if alert.kind == "urgent":
             talking_points.append(f"Very high reading {alert.details.get('systolic'):g}/{alert.details.get('diastolic'):g} "
@@ -316,6 +347,7 @@ async def prep_brief(db, patient: Patient, visit_date: date):
         "triage": None if not triage else {"tier": triage.tier, "summary_date": triage.summary_date.isoformat(),
                                            "headline": triage.headline_summary, "priority_score": triage.priority_score},
         "open_alerts": [{"id": a.id, "kind": a.kind, "opened_at": a.opened_at.isoformat()} for a in alerts],
+        "open_followups": [{"id": t.id, "title": t.title, "due_on": t.due_on.isoformat()} for t in followups],
         "latest_checkin": None if not checkin else {"date": checkin.log_date.isoformat(), "symptoms": checkin.symptoms,
                                                     "note": checkin.free_text_note},
         "talking_points": talking_points,
