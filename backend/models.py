@@ -535,3 +535,94 @@ class RateLimitBucket(Base):
     key: Mapped[str] = mapped_column(String(128), primary_key=True)
     window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
     count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# ---------- care management: tasks, note templates, time log, custom alert rules ----------
+
+class CareTask(Base):
+    """A follow-up the care team owes a patient (call back, recheck BP, review labs), with a due date."""
+    __tablename__ = "care_tasks"
+    __table_args__ = (Index("ix_care_task_open", "clinic_id", "status", "due_on"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[Optional[str]] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[Optional[str]] = mapped_column(String(2000))
+    assignee_id: Mapped[str] = mapped_column(String(64), index=True)
+    assignee_name: Mapped[str] = mapped_column(String(160))
+    due_on: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open | done
+    source: Mapped[str] = mapped_column(String(40), default="manual")  # manual | bp_alert:<id> | rule:<id>
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    completed_by: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+class NoteTemplate(Base):
+    """Reusable note text (visit follow-up, BP coaching, device setup). Team templates are shared clinic-wide."""
+    __tablename__ = "note_templates"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    category: Mapped[Optional[str]] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(String(8000))
+    team_shared: Mapped[bool] = mapped_column(Boolean, default=True)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    author_id: Mapped[str] = mapped_column(String(64))
+    author_name: Mapped[str] = mapped_column(String(160))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class TimeLogEntry(Base):
+    """Minutes of care-team time spent on a patient (review, call, messaging). Kept for the clinic's own
+    records and a future RPM billing option; v1 does not bill CPT codes."""
+    __tablename__ = "time_log_entries"
+    __table_args__ = (Index("ix_time_log_patient", "clinic_id", "patient_id", "logged_on"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    staff_id: Mapped[str] = mapped_column(String(64))
+    staff_name: Mapped[str] = mapped_column(String(160))
+    logged_on: Mapped[date] = mapped_column(Date)
+    minutes: Mapped[int] = mapped_column(Integer)
+    activity: Mapped[str] = mapped_column(String(24))  # data_review | call | message | visit_prep | other
+    note: Mapped[Optional[str]] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AlertRule(Base):
+    """A clinic-defined signal on a daily metric, checked each morning at the 06:30 prepare run.
+    kind: above | below (fixed threshold) or baseline_above_pct | baseline_below_pct (vs the patient's own
+    21-day average). streak_days: how many days in a row the condition must hold."""
+    __tablename__ = "alert_rules"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    metric: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(24))
+    value: Mapped[float] = mapped_column(Float)
+    streak_days: Mapped[int] = mapped_column(Integer, default=1)
+    tag: Mapped[Optional[str]] = mapped_column(String(60))  # only patients with this tag; None = everyone
+    notify_role: Mapped[str] = mapped_column(String(24), default="care_coordinator")
+    create_task: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RuleAlertEvent(Base):
+    """One firing of an AlertRule for one patient on one day: the patient's alert history."""
+    __tablename__ = "rule_alert_events"
+    __table_args__ = (Index("ix_rule_event_patient", "clinic_id", "patient_id", "on_date"),)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    rule_id: Mapped[str] = mapped_column(ForeignKey("alert_rules.id", ondelete="CASCADE"), index=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    on_date: Mapped[date] = mapped_column(Date)
+    value: Mapped[float] = mapped_column(Float)
+    detail: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open | acknowledged
+    acknowledged_by: Mapped[Optional[str]] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

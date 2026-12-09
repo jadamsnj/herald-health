@@ -50,6 +50,9 @@ KIND_MESSAGES = {
                  "A patient's 14-day home readings need follow-up. Sign in to review.", "/alerts", "normal"),
     "bp_trend_reminder": ("Blood pressure pattern still open",
                           "A 14-day blood pressure pattern is still open. Sign in to review.", "/alerts", "normal"),
+    "metric_rule": ("Patient signal to review",
+                    "One of the clinic's alert rules flagged a patient this morning. Sign in to review.", "/alerts", "normal"),
+    "task_due": ("Care tasks due today", "You have follow-ups due today. Sign in to see them.", "/tasks", "normal"),
     "patient_message": ("New patient message", "A patient sent the clinic a message. Sign in to read it.",
                         "/inbox", "normal"),
 }
