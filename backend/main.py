@@ -71,6 +71,7 @@ from calendar_feeds import router as calendar_router
 from care_management import router as care_router
 from assessments import router as assessments_router
 from labs import router as labs_router
+from dexcom import router as dexcom_router
 
 app = FastAPI(title="Herald Health Preventive Triage & Clinical Agent API", version="2.7.4", lifespan=lifespan)
 app.middleware("http")(auth_middleware)
@@ -93,6 +94,7 @@ app.include_router(calendar_router)
 app.include_router(care_router)
 app.include_router(assessments_router)
 app.include_router(labs_router)
+app.include_router(dexcom_router)
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=WEB_ROOT), name="assets")
 

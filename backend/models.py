@@ -712,3 +712,39 @@ class LabResult(Base):
     document_id: Mapped[Optional[str]] = mapped_column(String(36))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     confirmed_by: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+# ---------- Dexcom continuous glucose ----------
+
+class DexcomConnection(Base):
+    """A patient's Dexcom account, authorized by the patient through Dexcom's OAuth. Tokens are encrypted."""
+    __tablename__ = "dexcom_connections"
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    encrypted_tokens: Mapped[str] = mapped_column(String(4000))
+    access_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active | needs_reconnect | revoked
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    synced_through: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[Optional[str]] = mapped_column(String(200))
+
+
+class GlucoseDaily(Base):
+    """One local day of CGM readings, summarized with the international consensus metrics."""
+    __tablename__ = "glucose_daily"
+    __table_args__ = (UniqueConstraint("patient_id", "day", name="uq_glucose_patient_day"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    readings: Mapped[int] = mapped_column(Integer)
+    mean_mg_dl: Mapped[float] = mapped_column(Float)
+    sd_mg_dl: Mapped[float] = mapped_column(Float)
+    time_in_range_pct: Mapped[float] = mapped_column(Float)     # 70-180 mg/dL
+    time_below_pct: Mapped[float] = mapped_column(Float)        # <70
+    time_very_low_pct: Mapped[float] = mapped_column(Float)     # <54
+    time_above_pct: Mapped[float] = mapped_column(Float)        # >180
+    min_mg_dl: Mapped[float] = mapped_column(Float)
+    max_mg_dl: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(20), default="dexcom")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

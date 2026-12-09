@@ -222,6 +222,9 @@ async def lifespan(app):
         for phase, hour, minute in (("prepare", 6, 30), ("digest", 7, 0), ("catchup", 8, 30)):
             scheduler.add_job(scheduled, "cron", args=[phase], hour=hour, minute=minute, id=phase, coalesce=True, max_instances=1, misfire_grace_time=3600)
         scheduler.add_job(dispatch_all, "interval", seconds=30, id="outbox", coalesce=True, max_instances=1)
+        from dexcom import configured as dexcom_configured, scheduled_sync as dexcom_sync
+        if dexcom_configured():
+            scheduler.add_job(dexcom_sync, "interval", minutes=60, id="dexcom", coalesce=True, max_instances=1)
         scheduler.start()
     yield
     if scheduler:

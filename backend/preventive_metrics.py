@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
-from models import DailySummary, SpotObservation
+from models import DailySummary, GlucoseDaily, SpotObservation
 
 BP_TARGET = (130, 80)
 STEPS_TARGET = 7000
@@ -41,6 +41,8 @@ METRICS: Dict[str, tuple] = {
     "spo2": ("Blood oxygen", "%", "spo2_mean_pct"),
     "resp_rate": ("Respiratory rate", "breaths/min", "resp_rate_brpm"),
     "skin_temp_delta": ("Skin temperature change", "°C", "skin_temp_delta_c"),
+    "glucose_mean": ("Glucose (daily average, CGM)", "mg/dL", None),
+    "glucose_tir": ("Glucose time in range 70-180 (CGM)", "%", None),
 }
 
 
@@ -76,6 +78,12 @@ async def daily_series(db, clinic: str, patient_ids: List[str], start: date, end
         for day, readings in days.items():
             series[pid]["systolic"][day] = round(mean(r[0] for r in readings), 1)
             series[pid]["diastolic"][day] = round(mean(r[1] for r in readings), 1)
+    glucose = (await db.scalars(select(GlucoseDaily).where(
+        GlucoseDaily.clinic_id == clinic, GlucoseDaily.patient_id.in_(patient_ids),
+        GlucoseDaily.day >= start, GlucoseDaily.day <= end))).all()
+    for g in glucose:
+        series[g.patient_id]["glucose_mean"][g.day] = g.mean_mg_dl
+        series[g.patient_id]["glucose_tir"][g.day] = g.time_in_range_pct
     return series
 
 
