@@ -419,3 +419,35 @@ class StaffExternalId(Base):
     system: Mapped[str] = mapped_column(String(200), primary_key=True)
     value: Mapped[str] = mapped_column(String(128), primary_key=True)
     clinician_id: Mapped[str] = mapped_column(String(64))
+
+
+class PortalMessage(Base):
+    """One message in a patient's conversation with their clinic (patient portal)."""
+    __tablename__ = "portal_messages"
+    __table_args__ = (Index("ix_portal_thread", "clinic_id", "patient_id", "created_at"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    author_type: Mapped[str] = mapped_column(String(12))  # patient | staff
+    author_id: Mapped[str] = mapped_column(String(64))
+    author_name: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(String(4000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    read_by_patient_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    read_by_staff_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    ai_drafted: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ClinicNote(Base):
+    """Clinic documentation about a patient. Shared notes appear in the patient's portal."""
+    __tablename__ = "clinic_notes"
+    __table_args__ = (Index("ix_clinic_note_patient", "clinic_id", "patient_id", "created_at"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    author_id: Mapped[str] = mapped_column(String(64))
+    author_name: Mapped[str] = mapped_column(String(160))
+    title: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(String(8000))
+    shared_with_patient: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

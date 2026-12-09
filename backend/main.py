@@ -56,6 +56,7 @@ from triage_engine import evaluate_rpm_codes_2026
 from worklist_delivery import router as worklist_router
 from bp_alerts import router as bp_alerts_router
 from visit_prep import router as visit_prep_router
+from patient_portal import router as portal_router
 from workspace_auth import router as auth_router, auth_middleware, demo_mode, clinic_id as configured_clinic
 from patient_access import router as patient_router
 from mobile_pairing import router as mobile_router
@@ -77,6 +78,7 @@ app.include_router(wearables_router)
 app.include_router(worklist_router)
 app.include_router(bp_alerts_router)
 app.include_router(visit_prep_router)
+app.include_router(portal_router)
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=WEB_ROOT), name="assets")
 
