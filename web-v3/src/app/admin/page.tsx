@@ -9,8 +9,9 @@ import {
 import { Badge, Button, Card, ClinicShell, Empty, ErrorNote } from "@/components/ui/kit";
 import { AssessmentLibraryAdmin, StaffAdmin } from "@/components/AdminStaff";
 import { ProtocolAdmin } from "@/components/AgentPanel";
+import { LabFeedsAdmin } from "@/components/LabFeedsAdmin";
 
-type Tab = "clinic" | "staff" | "assessments" | "protocol" | "access" | "security";
+type Tab = "clinic" | "staff" | "assessments" | "protocol" | "labs" | "access" | "security";
 
 const DEVICES = [
   { id: "apple", label: "Apple Watch / Apple Health" }, { id: "whoop", label: "WHOOP" }, { id: "oura", label: "Oura" },
@@ -35,10 +36,10 @@ export default function AdminPage() {
   const [tab, setTab] = useState<Tab>("clinic");
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab") as Tab | null;
-    if (t && ["clinic", "staff", "assessments", "protocol", "access", "security"].includes(t)) setTab(t);
+    if (t && ["clinic", "staff", "assessments", "protocol", "labs", "access", "security"].includes(t)) setTab(t);
   }, []);
   const tabs: { id: Tab; label: string }[] = [
-    { id: "clinic", label: "Clinic network" }, { id: "staff", label: "Staff" }, { id: "assessments", label: "Assessments" }, { id: "protocol", label: "Protocol" }, { id: "access", label: "Access log" }, { id: "security", label: "Security readiness" },
+    { id: "clinic", label: "Clinic network" }, { id: "staff", label: "Staff" }, { id: "assessments", label: "Assessments" }, { id: "protocol", label: "Protocol" }, { id: "labs", label: "Lab feeds" }, { id: "access", label: "Access log" }, { id: "security", label: "Security readiness" },
   ];
   return (
     <ClinicShell title="Clinic administration" subtitle="Branding, devices and alert thresholds for this clinic, plus who accessed patient data.">
@@ -54,6 +55,7 @@ export default function AdminPage() {
       {tab === "staff" && <StaffAdmin />}
       {tab === "assessments" && <AssessmentLibraryAdmin />}
       {tab === "protocol" && <ProtocolAdmin />}
+      {tab === "labs" && <LabFeedsAdmin />}
       {tab === "access" && <AccessLog />}
       {tab === "security" && <Security />}
     </ClinicShell>

@@ -532,3 +532,17 @@ export const getComparison = (setting: "office" | "home", months: number) =>
   call<{ setting: string; months: number; groups: { enrolled: ComparisonGroup; comparison: ComparisonGroup }; note: string }>(
     `/api/v1/doctor/study/comparison?setting=${setting}&months=${months}`);
 export const getComparisonPatients = () => call<{ patients: { patient_id: string; name: string; age: number }[] }>("/api/v1/doctor/study/comparison/patients");
+
+// ---------- direct lab feeds ----------
+export type LabFeedItem = { id: string; lab: "quest" | "labcorp" | "other"; label: string; account_number: string | null; transport: "https" | "s3";
+  s3_prefix: string | null; status: "active" | "paused"; created_at: string; last_received_at: string | null; last_error: string | null; endpoint: string | null };
+export const getLabFeeds = () => call<{ feeds: LabFeedItem[]; s3_bucket_configured: boolean }>("/api/v1/admin/lab-feeds");
+export const createLabFeed = (body: { lab: string; account_number?: string; transport: string }) =>
+  call<LabFeedItem & { token: string | null }>("/api/v1/admin/lab-feeds", { body });
+export const labFeedAction = (id: string, action: "pause" | "resume" | "rotate-token") =>
+  call<LabFeedItem & { token?: string }>(`/api/v1/admin/lab-feeds/${id}/${action}`, { method: "POST", body: {} });
+export type LabInboxItem = { id: string; received_at: string; lab: string; tests: string[]; abnormal: number; collected: string | null;
+  identifiers: string[]; birth_date: string | null; candidates: string[] };
+export const getLabInbox = () => call<{ messages: LabInboxItem[] }>("/api/v1/doctor/lab-inbox");
+export const matchLabMessage = (id: string, patient_id: string, remember_identifier?: string) =>
+  call<{ filed: number }>(`/api/v1/doctor/lab-inbox/${id}/match`, { body: { patient_id, remember_identifier } });

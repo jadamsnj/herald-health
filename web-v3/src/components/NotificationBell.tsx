@@ -56,6 +56,7 @@ export function NotificationBell() {
     const pid = url.hash.split("/")[1];
     if (item.kind === "task_due") { window.location.href = "/tasks"; return; }
     if (item.kind.startsWith("assessment_")) { window.location.href = pid ? `/patient?id=${encodeURIComponent(pid)}&tab=assessments` : "/assessments"; return; }
+    if (item.kind === "lab_result") { window.location.href = url.pathname + url.search; return; }
     if (item.kind === "metric_rule") { window.location.href = pid ? `/patient?id=${encodeURIComponent(pid)}` : "/signals"; return; }
     const target = item.kind.startsWith("bp_") ? "/alerts" : item.kind === "patient_message" ? "/inbox" : "/";
     window.location.href = pid && target !== "/" ? `${target}?patient=${encodeURIComponent(pid)}` : target;

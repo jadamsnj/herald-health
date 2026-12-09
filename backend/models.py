@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -859,3 +860,40 @@ class AgentSuggestion(Base):
     decided_by_name: Mapped[Optional[str]] = mapped_column(String(160))
     decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     dismiss_reason: Mapped[Optional[str]] = mapped_column(String(300))
+
+
+class LabFeed(Base):
+    """A direct results interface from a reference lab (Quest, Labcorp, or another lab) for this clinic's
+    account. Messages arrive as HL7 v2 ORU^R01, posted by the clinic's interface engine or dropped in S3."""
+    __tablename__ = "lab_feeds"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    lab: Mapped[str] = mapped_column(String(20))  # quest | labcorp | other
+    label: Mapped[str] = mapped_column(String(120))
+    account_number: Mapped[Optional[str]] = mapped_column(String(40))  # the clinic's client account at the lab
+    transport: Mapped[str] = mapped_column(String(12), default="https")  # https | s3
+    s3_prefix: Mapped[Optional[str]] = mapped_column(String(200))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(12), default="active")  # active | paused
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_received_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[Optional[str]] = mapped_column(String(300))
+
+
+class LabFeedMessage(Base):
+    """One HL7 message from a lab feed. Unmatched messages wait for staff to pick the patient (never by name)."""
+    __tablename__ = "lab_feed_messages"
+    __table_args__ = (UniqueConstraint("feed_id", "control_id", name="uq_lab_feed_control"),
+                      Index("ix_lab_feed_msg_status", "clinic_id", "status", "received_at"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    feed_id: Mapped[str] = mapped_column(ForeignKey("lab_feeds.id", ondelete="CASCADE"))
+    control_id: Mapped[str] = mapped_column(String(64))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(12))  # filed | unmatched | error
+    patient_id: Mapped[Optional[str]] = mapped_column(String(64))
+    summary: Mapped[Dict] = mapped_column(JSONB, default=dict)  # lab, collected date, tests, abnormal count; ids for matching
+    content: Mapped[str] = mapped_column(Text)  # the HL7 message, Fernet-encrypted
+    error: Mapped[Optional[str]] = mapped_column(String(300))
+    matched_by: Mapped[Optional[str]] = mapped_column(String(64))

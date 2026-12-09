@@ -84,9 +84,10 @@ PUBLIC = {"/connect", "/check-in", "/api/v1/onboarding/exchange", "/api/v1/patie
 async def auth_middleware(request, call_next):
     path = request.url.path
     try:
-        if path in PUBLIC or path.startswith(("/assets/", "/auth/")) or path.startswith(PATIENT_PREFIXES):
+        if path in PUBLIC or path.startswith(("/assets/", "/auth/")) or path.startswith(PATIENT_PREFIXES) \
+                or (path.startswith("/api/v1/lab-feeds/") and path.endswith("/messages")):  # feed token checked in lab_feeds
             response = await call_next(request)
-        elif path in {"/api/v1/jobs/run-daily-pipeline", "/api/v1/jobs/dispatch-deliveries", "/api/v1/jobs/sync-schedule", "/api/v1/jobs/sync-labs", "/api/v1/jobs/sync-dexcom"}:
+        elif path in {"/api/v1/jobs/run-daily-pipeline", "/api/v1/jobs/dispatch-deliveries", "/api/v1/jobs/sync-schedule", "/api/v1/jobs/sync-labs", "/api/v1/jobs/sync-dexcom", "/api/v1/jobs/poll-lab-feeds"}:
             expected = os.getenv("WINSLOW_JOB_TOKEN", "")
             if len(expected) < 32 or not hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + expected):
                 raise HTTPException(401, "A valid pipeline job token is required.")

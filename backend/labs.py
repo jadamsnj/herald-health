@@ -223,6 +223,14 @@ async def store_ehr_results(db, clinic: str, patient_id: str, bundle: dict):
         parsed = parse_observation(entry.get("resource") or {})
         if not parsed:
             continue
+        # Fallback only: skip a result a direct lab feed already delivered (same test, same collection day).
+        day = parsed["collected_at"].astimezone(_zone()).date()
+        if await db.scalar(select(LabResult.id).where(
+                LabResult.clinic_id == clinic, LabResult.patient_id == patient_id, LabResult.code == parsed["code"],
+                LabResult.source.in_(("quest", "labcorp", "other")),
+                LabResult.collected_at >= datetime.combine(day, datetime.min.time(), _zone()),
+                LabResult.collected_at < datetime.combine(day + timedelta(days=1), datetime.min.time(), _zone())).limit(1)):
+            continue
         values = {"id": str(uuid.uuid4()), "clinic_id": clinic, "patient_id": patient_id, "source": "ehr", "status": "final",
                   "created_at": _now(), **parsed}
         stmt = insert(LabResult).values(**values)

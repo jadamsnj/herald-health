@@ -231,6 +231,9 @@ async def lifespan(app):
             scheduler.add_job(scheduled, "cron", args=[phase], hour=hour, minute=minute, id=phase, coalesce=True, max_instances=1, misfire_grace_time=3600)
         scheduler.add_job(dispatch_all, "interval", seconds=30, id="outbox", coalesce=True, max_instances=1)
         from dexcom import configured as dexcom_configured, scheduled_sync as dexcom_sync
+        if os.getenv("LAB_FEED_BUCKET"):
+            from lab_feeds import scheduled_poll
+            scheduler.add_job(scheduled_poll, "interval", minutes=15, id="lab-feeds", coalesce=True, max_instances=1)
         if dexcom_configured():
             scheduler.add_job(dexcom_sync, "interval", minutes=60, id="dexcom", coalesce=True, max_instances=1)
         scheduler.start()
