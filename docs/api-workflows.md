@@ -25,6 +25,15 @@ Status as of 2026-12-09 (workflows 14-18 added on branch claude/project-thread-8
 | 16 | Patient roster and chart | `/doctor/patients/roster`, `/doctor/patients/{id}/chart`, `/patient-view`, `/tags`, `/doctor/tags` | `test_e2e_care_management` |
 | 17 | Care tasks, note templates, time log | `/doctor/tasks`, `/doctor/note-templates`, `/doctor/patients/{id}/time-log`; morning task reminder in the digest run | `test_e2e_care_management` |
 | 18 | Signals (clinic alert rules) | `/doctor/alert-rules`, `/admin/alert-rules`, `/doctor/rule-alerts`; evaluated in the 06:30 prepare run | `test_e2e_care_management` |
+| 19 | Assessments: send, answer, score, safety flags | `/doctor/patients/{id}/assessments`, `/patient/assessments`, `/doctor/assessments` (review queue). PHQ-9 item 9 or urgent symptoms page on-call and create a same-day task | `test_e2e_assessments` |
+| 20 | Clinic questionnaire library | `/admin/assessments/library` (empty list = all on); clinic-made forms at `/admin/assessments/forms` | `test_e2e_assessments` |
+| 21 | Past assessments filed by staff | `/doctor/patients/{id}/assessments/record` (score or answers), `/doctor/assessments/{id}/document` (scan, encrypted), `/doctor/assessments/import` (CSV by MRN or Herald id; preview first) | `test_e2e_assessments` |
+| 22 | Labs | EHR pull (FHIR Observation, daily in the 06:30 run), PDF upload with drafts staff confirm (Quest and Labcorp layouts read), manual entry; `/patient/my-labs` shows confirmed results only | `test_e2e_labs` |
+| 23 | Dexcom CGM | Patient connects at `/patient/dexcom/connect` (OAuth); hourly sync of EGVs into daily consensus metrics; `/doctor/patients/{id}/glucose` | `test_e2e_dexcom` |
+| 24 | BP goal | Clinic default 130/80 (`goal_systolic`/`goal_diastolic` in the Admin BP settings); per-patient goal at `/doctor/patients/{id}/bp-goal`. Roster, chart, cohorts and the portal all use the patient's goal | `test_e2e_care_management` |
+| 25 | Cohort dashboard | `/doctor/cohorts/dashboard?tag=&clinician=&age_min=&age_max=` | `test_e2e_cohorts` |
+| 26 | Staff management | `/admin/staff` invite, role, duty role, deactivate/reactivate, resend; Cognito sync when `COGNITO_USER_POOL_ID` is set; deactivated sessions refused at once | `test_e2e_staff` |
+| 27 | Spanish | `Patient.preferred_language`; `/patient/language`, `/doctor/patients/{id}/language`. Portal, texts, questionnaires, lab names, assistant and Companion app follow it | `test_e2e_assessments`, Companion `strings.test.mjs` |
 
 ## Web app (web-v3)
 
@@ -41,6 +50,11 @@ Status as of 2026-12-09 (workflows 14-18 added on branch claude/project-thread-8
 | Patient chart | `/patient?id=` | Ranked-metric header, period comparison, alert history, notes with templates, tasks, check-ins, time log, visits, view as patient |
 | Signals | `/signals` | Open rule alerts and the clinic's rules, with a starter library |
 | Tasks | `/tasks` | Mine or whole team, open or done, overdue flags |
+| Assessments | `/assessments` | Review queue (safety answers first) and CSV import of past results |
+| Cohorts | `/cohort` | Panel dashboard: share under BP goal, BP categories, 8-week trend, adherence, follow-ups, wearables, labs, PHQ-9, CGM; filters by tag, clinician, age |
+| Help | `/help`, `/portal/help` | Staff FAQ; patient FAQ in English and Spanish |
+| Chart tabs | `/patient?id=&tab=` | Assessments, Labs, Glucose; BP goal and patient language above the tabs |
+| Admin | `/admin` | Adds Staff and Assessments (library) tabs |
 
 The clinic name and colour come from the clinic's profile (`/api/v1/clinic/branding`); `NEXT_PUBLIC_CLINIC_NAME` is only a build-time fallback. For a local demo: run `python upgrade_v274.py`, then `python seed_v1_demo.py` against a demo database, start the API on 8002 with `WINSLOW_AUTH_MODE=demo`, and run `npm run build && npm start` in web-v3.
 
@@ -68,6 +82,11 @@ The clinic name and colour come from the clinic's profile (`/api/v1/clinic/brand
 | `WINSLOW_PUSH_HOSTS` | Extra push-service hosts to allow (the major browsers' are built in) |
 | `WINSLOW_CALENDAR_KEY` | Fernet key that encrypts calendar addresses (falls back to `WINSLOW_DELIVERY_KEY`) |
 | `WINSLOW_CALENDAR_HOSTS`, `WINSLOW_CALENDAR_MRN_PATTERN` | Extra ICS hosts to allow; the regex that finds an MRN in an event |
+| `WINSLOW_DOCUMENT_KEY` | Fernet key for uploaded lab reports and scanned forms (falls back to `WINSLOW_DELIVERY_KEY`) |
+| `WINSLOW_TOKEN_KEY` | Fernet key for Dexcom tokens (falls back to `WINSLOW_DELIVERY_KEY`) |
+| `DEXCOM_CLIENT_ID`, `DEXCOM_CLIENT_SECRET`, `DEXCOM_REDIRECT_URI`, `DEXCOM_ENV` | Dexcom API v3 app (`sandbox` or `production`); redirect is `https://<clinic>/api/v1/dexcom/callback` |
+| `COGNITO_USER_POOL_ID`, `AWS_REGION` | In-app staff management writes to this pool; the task role needs `cognito-idp:AdminCreateUser`, `AdminAddUserToGroup`, `AdminRemoveUserFromGroup`, `AdminDisableUser`, `AdminEnableUser`, `AdminUserGlobalSignOut` on it |
+| `NEXT_PUBLIC_HERALD_SUPPORT_CONTACT` | Herald support phone or email shown on the help pages |
 | `FHIR_BASE_URL`, `FHIR_TOKEN_URL`, `FHIR_CLIENT_ID`, `FHIR_PRIVATE_KEY_PATH`, `FHIR_KEY_ID`, `FHIR_SCOPE`, `FHIR_SCHEDULE_FILTER` | SMART Backend Services pull of the EHR schedule |
 
 Run `python upgrade_v274.py` on existing databases. It's safe to re-run, and it adds the new tables and the `digest_subscriptions.role` column.
@@ -87,7 +106,10 @@ Run `python upgrade_v274.py` on existing databases. It's safe to re-run, and it 
 10. **Rotate exposed credentials.** START-HERE says some local passwords were shared in chat; rotate them.
 11. **Browser push keys.** Run `python web_push.py --generate-keys` per clinic network and store the three values as secrets.
 12. **Calendar key.** Set `WINSLOW_CALENDAR_KEY` (a Fernet key) per clinic network before clinicians connect calendars.
-13. **Next features to choose** (see [reference-video-gap-list.md](reference-video-gap-list.md)): assessments (which instruments), labs (EHR pull vs PDF service), cohort dashboard, in-app staff management, Dexcom.
+13. **Dexcom developer app.** Register at developer.dexcom.com, set the redirect to `https://<clinic>/api/v1/dexcom/callback`, test in sandbox, then apply for production access.
+14. **Cognito permissions.** Give the app's task role the Cognito admin actions listed under New settings so admins can manage staff in the app.
+15. **Spanish review.** Have a native speaker (ideally clinical) read the patient Spanish, and check the PHQ-9/GAD-7 Spanish wording against the official files at phqscreeners.com before clinical use.
+16. **Quest and Labcorp direct feeds.** Each needs an agreement per clinic account (results delivered as HL7 v2 ORU). Until then results come from the EHR or PDF upload.
 
 ### Known gaps (code)
 - **Worklist and Cohort pages** are still the v3.1 originals. The new Patients page covers the roster and tag filters; Cohort is off the main menu.
