@@ -272,8 +272,9 @@ export interface TimeEntry { id: string; logged_on: string; minutes: number; act
 export interface AlertHistoryItem { id: string; type: string; name: string; status: string; at: string; detail: Record<string, unknown> }
 export interface PatientChart {
   patient: { patient_id: string; name: string; age: number; tags: string[]; assigned_clinician_id: string;
-             language?: "en" | "es"; bp_goal_individual?: boolean };
+             language?: "en" | "es"; bp_goal_individual?: boolean; enrollment?: "enrolled" | "comparison" };
   preventive: Preventive;
+  office_bp?: { date: string; systolic: number; diastolic: number | null }[];
   period_days: number; through: string; metrics: Record<string, MetricCard>; alert_history: AlertHistoryItem[];
   tasks: CareTask[]; time_log: { month_minutes: number; entries: TimeEntry[] };
   journal: { date: string; energy: number | null; stress: number | null; symptoms: string[]; lifestyle: string[]; note: string | null }[];
@@ -515,3 +516,19 @@ export const createProtocol = (body: { name: string; min_valid_days: number; rec
 export const activateProtocol = (id: string) => call<Protocol>(`/api/v1/admin/protocols/${id}/activate`, { method: "POST", body: {} });
 export const uploadProtocolDocument = (id: string, file: File) => { const form = new FormData(); form.append("file", file); return call<{ document_id: string }>(`/api/v1/admin/protocols/${id}/document`, { form }); };
 export const getStudyMetrics = () => call<StudyMetrics>("/api/v1/doctor/study/metrics");
+
+// ---------- bulk import and comparison study ----------
+export type PatientImportResult = { preview: boolean; patients_new: number; patients_matched: number; office_bp: number; weight: number; labs: number;
+  skipped: { row: number; reason: string }[]; skipped_count: number };
+export const importPatients = (file: File, preview: boolean, defaultGroup: "enrolled" | "comparison") => {
+  const form = new FormData(); form.append("file", file); form.append("preview", String(preview)); form.append("default_group", defaultGroup);
+  return call<PatientImportResult>("/api/v1/admin/import/patients", { form });
+};
+export type ComparisonGroup = { patients: number; with_readings: number; no_readings: number;
+  systolic_change: { median_mmhg: number | null; n: number; dropped_5_or_more: number; too_short: number };
+  under_goal_latest: { pct: number | null; n: number };
+  monthly_median_systolic: { month: string; systolic: number; patients_readings: number }[] };
+export const getComparison = (setting: "office" | "home", months: number) =>
+  call<{ setting: string; months: number; groups: { enrolled: ComparisonGroup; comparison: ComparisonGroup }; note: string }>(
+    `/api/v1/doctor/study/comparison?setting=${setting}&months=${months}`);
+export const getComparisonPatients = () => call<{ patients: { patient_id: string; name: string; age: number }[] }>("/api/v1/doctor/study/comparison/patients");

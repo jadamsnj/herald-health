@@ -81,6 +81,9 @@ async def daily_series(db, clinic: str, patient_ids: List[str], start: date, end
         kind = o.observation.get("kind")
         if kind == "blood_pressure":
             bp[o.patient_id][day].append((o.observation["systolic"], o.observation["diastolic"]))
+        elif kind == "office_blood_pressure":  # imported clinic readings: kept apart from home BP
+            series[o.patient_id]["office_systolic"][day] = float(o.observation["systolic"])
+            series[o.patient_id]["office_diastolic"][day] = float(o.observation["diastolic"])
         elif kind == "weight" and o.observation.get("weight") is not None:
             series[o.patient_id]["weight"][day] = float(o.observation["weight"])  # last reading of the day
     for pid, days in bp.items():

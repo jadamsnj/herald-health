@@ -35,6 +35,7 @@ async def upgrade():
             "ALTER TABLE monitoring_plan_revisions ADD COLUMN IF NOT EXISTS author_name VARCHAR(160);"
         ))
         for statement in ("ALTER TABLE patients ADD COLUMN IF NOT EXISTS bp_goal_systolic INTEGER;",
+                          "ALTER TABLE patients ADD COLUMN IF NOT EXISTS enrollment VARCHAR(12) NOT NULL DEFAULT 'enrolled';",
                           "ALTER TABLE patients ADD COLUMN IF NOT EXISTS bp_goal_diastolic INTEGER;",
                           "ALTER TABLE clinic_profiles ADD COLUMN IF NOT EXISTS enabled_assessments JSONB NOT NULL DEFAULT '[]'::jsonb;",
                           "ALTER TABLE assessment_assignments ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'portal';",

@@ -127,8 +127,28 @@ function Overview({ chart, bp, days, setDays }: { chart: PatientChart; bp: MyDat
   const sys = chart.metrics.systolic, dia = chart.metrics.diastolic;
   const pv = chart.preventive;
   const trend = pv.bp_trend === "up" ? "Rising" : pv.bp_trend === "down" ? "Falling" : pv.bp_trend === "flat" ? "Steady" : "Not enough readings";
+  const office = chart.office_bp || [];
   return (
     <div className="space-y-4">
+      {chart.patient.enrollment === "comparison" && (
+        <p className="rounded-lg border border-silver-200 bg-silver-100 px-3 py-2 text-sm text-slate-700">
+          Comparison group: imported for studies, not enrolled. No invites, alerts or agent suggestions. Trends below come from imported clinic data.
+        </p>
+      )}
+      {office.length > 0 && (
+        <Card className="p-4">
+          <h2 className="mb-2 text-sm font-semibold text-slate-900">Office BP (imported clinic readings, kept apart from home BP)</h2>
+          <div className="flex flex-wrap gap-2">
+            {office.slice(-12).map((o) => (
+              <span key={o.date} className="rounded-lg border border-silver-200 px-2.5 py-1.5 text-sm tabular-nums">
+                <span className="font-semibold text-slate-900">{Math.round(o.systolic)}/{o.diastolic != null ? Math.round(o.diastolic) : "—"}</span>
+                <span className="ml-1.5 text-xs text-slate-500">{fmtDay(o.date)}</span>
+              </span>
+            ))}
+          </div>
+          {office.length > 12 && <p className="mt-1 text-xs text-slate-500">Latest 12 of {office.length} readings.</p>}
+        </Card>
+      )}
       <Card className="p-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Stat label="Home BP, last 7 days" tone={pv.bp_7d ? (pv.bp_at_target ? "emerald" : bpTone(pv.bp_7d.systolic, pv.bp_7d.diastolic)) : "amber"}

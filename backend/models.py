@@ -55,6 +55,9 @@ class Patient(Base):
     bp_goal_systolic: Mapped[Optional[int]] = mapped_column(Integer)
     bp_goal_diastolic: Mapped[Optional[int]] = mapped_column(Integer)
     preferred_language: Mapped[str] = mapped_column(String(5), default="en")  # en | es: everything said to the patient
+    # enrolled | comparison. Comparison patients are imported for studies only: is_active is false, so they get
+    # no invites, alerts, worklist rows or agent suggestions, but their chart and trends stay viewable.
+    enrollment: Mapped[str] = mapped_column(String(12), default="enrolled", server_default="enrolled")
 
 
 class DailySummary(Base):

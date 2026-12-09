@@ -63,7 +63,7 @@ def _hash(*parts) -> str:
 
 async def _patient(db, patient_id: str, clinic: str) -> Patient:
     patient = await db.scalar(select(Patient).where(Patient.id == patient_id, Patient.clinic_id == clinic,
-                                                    Patient.is_active.is_(True)))
+                                                    Patient.is_active.is_(True) | (Patient.enrollment == "comparison")))
     if not patient:
         raise HTTPException(404, "Patient not found in this clinic.")
     return patient
@@ -212,6 +212,7 @@ async def chart(patient_id: str, request: Request, days: int = 30, db: AsyncSess
     clinic, today = staff["clinic_id"], _today()
     patient = await _patient(db, patient_id, clinic)
     series = (await daily_series(db, clinic, [patient_id], today - timedelta(days=max(2 * days - 1, 90)), today)).get(patient_id, {})
+    office = (await daily_series(db, clinic, [patient_id], today - timedelta(days=5 * 365), today)).get(patient_id, {})
     metrics = {}
     for metric, (label, unit, _) in METRICS.items():
         values = series.get(metric, {})
@@ -245,8 +246,11 @@ async def chart(patient_id: str, request: Request, days: int = 30, db: AsyncSess
         .order_by(ClinicAppointment.scheduled_start_utc))).all()
     return {
         "patient": {"patient_id": patient.id, "name": patient.full_name, "age": patient.age, "tags": patient.tags or [],
-                    "assigned_clinician_id": patient.assigned_clinician_id, "language": patient.preferred_language or "en",
+                    "assigned_clinician_id": patient.assigned_clinician_id, "language": patient.preferred_language or "en", "enrollment": patient.enrollment or "enrolled",
                     "bp_goal_individual": bool(patient.bp_goal_systolic)},
+        # Imported clinic (office) readings, kept apart from home BP. All of them, not only the chart window.
+        "office_bp": [{"date": d.isoformat(), "systolic": v, "diastolic": office.get("office_diastolic", {}).get(d)}
+                      for d, v in sorted(office.get("office_systolic", {}).items())],
         "preventive": preventive_summary(series, today, open_tasks=[_task(t) for t in tasks if t.status == "open"],
                                          urgent_open=any(a.kind == "urgent" and a.status == "open" for a in bp_alerts),
                                          trend_open=any(a.kind == "trend" and a.status == "open" for a in bp_alerts),

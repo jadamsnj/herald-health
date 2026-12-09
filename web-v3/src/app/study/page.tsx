@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { getStudyMetrics, StudyMetrics } from "@/lib/herald";
 import { Card, ClinicShell, ErrorNote, Stat } from "@/components/ui/kit";
+import { ComparisonSection, PatientImportCard } from "@/components/StudyComparison";
 
 const pct = (v: number | null) => (v == null ? "—" : `${v}%`);
 
@@ -30,6 +31,8 @@ export default function StudyPage() {
         <h2 className="mb-1 font-semibold text-slate-900">Agent decisions</h2>
         <p>{m.agent.approved} approved ({m.agent.approved_unedited} without edits) · {m.agent.dismissed} dismissed. A high unedited rate means the drafts match how your clinicians work.</p>
       </Card>
+      <ComparisonSection />
+      <PatientImportCard />
     </ClinicShell>
   );
 }

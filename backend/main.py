@@ -75,6 +75,7 @@ from dexcom import router as dexcom_router
 from cohorts import router as cohorts_router
 from staff import router as staff_router
 from clinician_agent import router as agent_router
+from data_import import router as import_router
 
 app = FastAPI(title="Herald Health Preventive Triage & Clinical Agent API", version="2.7.4", lifespan=lifespan)
 app.middleware("http")(auth_middleware)
@@ -101,6 +102,7 @@ app.include_router(dexcom_router)
 app.include_router(cohorts_router)
 app.include_router(staff_router)
 app.include_router(agent_router)
+app.include_router(import_router)
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=WEB_ROOT), name="assets")
 
