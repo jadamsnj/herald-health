@@ -17,6 +17,9 @@ Status as of 2026-12-09. Everything below runs end to end through HTTP in the te
 | 8 | EHR schedule and visit prep brief | `/doctor/schedule/fhir`, `/doctor/schedule/import-csv`, `POST /api/v1/jobs/sync-schedule`, `/doctor/schedule/day`, `/doctor/patients/{id}/external-ids` | `test_e2e_visit_prep` |
 | 9 | Patient portal | `/patient/my-data`, `/patient/notes`, `/patient/messages`, `/patient/assistant`, `/portal/sign-in-link`; staff `/doctor/inbox`, `/doctor/patients/{id}/messages`, `/messages/draft`, `/notes` | `test_e2e_patient_portal` |
 | 10 | Webhook reliability | durable retry windows for aggregate-only and half-cuff deliveries | `test_retry_windows` |
+| 11 | Apple Watch | Companion pairing, Open Wearables backfill of watch RHR, HRV and sleep, Apple Health BP pairing, alerts, worklist, prep, portal | `test_e2e_apple_watch` |
+| 12 | Clinic network setup | `provision_clinic.py`, `/clinic/branding`, `/admin/clinic` (branding, devices offered, BP thresholds) | `test_clinic_admin_hipaa` |
+| 13 | HIPAA safeguards | access log (`/admin/audit`), rate limits, BAA gate on Bedrock, `/admin/security-posture`, `python hipaa.py` | `test_clinic_admin_hipaa` |
 
 ## Web app (web-v3)
 
@@ -26,10 +29,11 @@ Status as of 2026-12-09. Everything below runs end to end through HTTP in the te
 | Schedule & prep | `/schedule` | Day's visits from the EHR or CSV import, expandable prep brief |
 | Inbox | `/inbox` | Patient threads, assistant draft (staff always sends), care team notes |
 | Settings | `/settings` | Role (clinician, care coordinator, on call) and channels (app, email, text) |
+| Admin | `/admin` | Clinic branding, devices offered, BP thresholds, access log, security readiness |
 | Bell | every page | Notifications, polled each minute, links to alerts or inbox |
 | Patient portal | `/portal` | Readings, BP chart, messages, notes shared by the clinic, data assistant, SMS sign-in |
 
-`NEXT_PUBLIC_CLINIC_NAME` sets the clinic name in the header and must be set when running `next build`. For a local demo: run `python upgrade_v274.py`, then `python seed_v1_demo.py` against a demo database, start the API on 8002 with `WINSLOW_AUTH_MODE=demo`, and run `npm run build && npm start` in web-v3.
+The clinic name and colour come from the clinic's profile (`/api/v1/clinic/branding`); `NEXT_PUBLIC_CLINIC_NAME` is only a build-time fallback. For a local demo: run `python upgrade_v274.py`, then `python seed_v1_demo.py` against a demo database, start the API on 8002 with `WINSLOW_AUTH_MODE=demo`, and run `npm run build && npm start` in web-v3.
 
 ## Rules built in
 
@@ -43,7 +47,12 @@ Status as of 2026-12-09. Everything below runs end to end through HTTP in the te
 
 | Variable | Purpose |
 | --- | --- |
-| `WINSLOW_BP_ALERT_CONFIG` | JSON overrides, e.g. `{"urgent_systolic":180,"elevated_mean_systolic":135}` |
+| `WINSLOW_BP_ALERT_CONFIG` | JSON overrides, e.g. `{"urgent_systolic":180,"elevated_mean_systolic":135}`. A clinic's saved thresholds (Admin page) win over this. |
+| `WINSLOW_ENV` | `production` makes the API refuse to start until every required readiness check passes |
+| `WINSLOW_AUDIT_LOG` | Access log on or off. On by default outside demo mode. |
+| `WINSLOW_AWS_BAA_SIGNED` | `true` only after the AWS BAA is accepted. Until then Bedrock is not sent patient data outside demo mode. |
+| `WINSLOW_DB_TLS`, `WINSLOW_DB_ENCRYPTED_AT_REST`, `WINSLOW_SMS_BAA_SIGNED` | Attestations checked by `python hipaa.py` |
+| `WINSLOW_ASSISTANT_DAILY_LIMIT`, `WINSLOW_DRAFT_DAILY_LIMIT`, `WINSLOW_SIGNIN_PHONE_HOURLY_LIMIT`, `WINSLOW_SIGNIN_IP_HOURLY_LIMIT` | Rate limits (defaults 30, 300, 5, 20) |
 | `WINSLOW_ONCALL_PHONE` | Extra number paged for urgent BP |
 | `BEDROCK_PORTAL_MODEL_ID` | Bedrock model for the portal assistant and reply drafts |
 | `FHIR_BASE_URL`, `FHIR_TOKEN_URL`, `FHIR_CLIENT_ID`, `FHIR_PRIVATE_KEY_PATH`, `FHIR_KEY_ID`, `FHIR_SCOPE`, `FHIR_SCHEDULE_FILTER` | SMART Backend Services pull of the EHR schedule |
@@ -63,8 +72,8 @@ Run `python upgrade_v274.py` on existing databases. It's safe to re-run, and it 
 ### Known gaps (code)
 - **Web UI follow-ups.** No browser push yet (the bell polls every 60 s). The Worklist and Cohort pages are the v3.1 originals and don't yet link to alerts or messages.
 - **Companion keychain.** `pairPhone` can store the Bluetooth token, but `App.js` still needs a keychain-backed store (`expo-secure-store`) and a native rebuild.
-- **Rate limits.** The patient assistant and `/portal/sign-in-link` have no per-IP or per-patient limits yet.
 - **Web push.** "Web notifications" are an in-app feed today. Browser push (Web Push/VAPID) is not built.
 - **Calendar sources.** Calendars without patient ids (Google, Outlook) are supported only through CSV with MRNs. ICS and Graph sync aren't built.
 - **Migrations.** These are still idempotent `upgrade_*.py` scripts. Alembic before live PHI.
-- **Multi-clinic.** Still one clinic per deployment (`WINSLOW_CLINIC_ID`). The plan for each clinic's own network is a separate deployment per clinic.
+- **Clinic networks.** Each clinic is its own deployment and database (`WINSLOW_CLINIC_ID`), set up with `provision_clinic.py` and [deploy-runbook.md](deploy-runbook.md). There is no infrastructure-as-code (Terraform or CDK) for the AWS pieces yet.
+- **Images.** The Dockerfiles are built and health-checked in CI only; they could not be built in the overnight sandbox.

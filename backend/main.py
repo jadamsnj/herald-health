@@ -87,6 +87,14 @@ WEB_ROOT = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=WEB_ROOT), name="assets")
 
 
+@app.get("/healthz", include_in_schema=False)
+async def healthz(db: AsyncSession = Depends(get_db)):
+    """Load balancer check: the API is up and can reach its database. No patient data."""
+    from sqlalchemy import text
+    await db.execute(text("SELECT 1"))
+    return {"status": "ok", "version": app.version}
+
+
 @app.get("/", include_in_schema=False)
 async def clinician_workspace():
     return FileResponse(WEB_ROOT / "index.html", headers={"Cache-Control": "no-cache"})
