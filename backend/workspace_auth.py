@@ -104,6 +104,9 @@ async def auth_middleware(request, call_next):
                     request.state.staff = await asyncio.to_thread(validate_id_token, token)
                 except (jwt.PyJWTError, ValueError, KeyError) as error:
                     raise HTTPException(401, "Your clinic session is invalid or expired. Sign in again.") from error
+                from staff import is_deactivated
+                if await is_deactivated(request.state.staff["clinician_id"]):
+                    raise HTTPException(401, "Your access to this clinic workspace has been turned off.")
                 check_origin(request)
                 # This deployment serves one clinic. Reject caller-controlled tenant/author overrides.
                 values = dict(request.query_params)
@@ -167,9 +170,13 @@ async def callback(request: Request, code: str = "", state: str = ""):
             result = await client.post(cognito_domain() + "/oauth2/token", data={"grant_type": "authorization_code", "client_id": os.environ["COGNITO_CLIENT_ID"], "code": code, "code_verifier": flow["verifier"], "redirect_uri": public_url() + "/auth/callback"})
             result.raise_for_status()
             token = result.json()["id_token"]
-        await asyncio.to_thread(validate_id_token, token)
+        signed_in = await asyncio.to_thread(validate_id_token, token)
     except (BadSignature, ValueError, KeyError, httpx.HTTPError, jwt.PyJWTError) as error:
         raise HTTPException(401, "Sign-in could not be completed. Start again at /auth/login.") from error
+    from staff import is_deactivated, mark_signed_in
+    if await is_deactivated(signed_in["clinician_id"]):
+        raise HTTPException(401, "Your access to this clinic workspace has been turned off.")
+    await mark_signed_in(signed_in["clinician_id"])
     response = RedirectResponse("/", status_code=303)
     response.set_cookie("winslow_staff", token, max_age=3600, httponly=True, secure=True, samesite="lax")
     response.delete_cookie("winslow_flow", path="/auth")

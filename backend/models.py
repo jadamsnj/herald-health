@@ -359,6 +359,25 @@ class DigestSubscription(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class StaffMember(Base):
+    """A person on the clinic's staff list. clinician_id is their Cognito sub (or a local id in demo mode)."""
+    __tablename__ = "staff_members"
+    __table_args__ = (UniqueConstraint("clinic_id", "email", name="uq_staff_clinic_email"),
+                      Index("ix_staff_clinician", "clinic_id", "clinician_id"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    clinician_id: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(160))
+    email: Mapped[str] = mapped_column(String(254))
+    phone_e164: Mapped[Optional[str]] = mapped_column(String(16))
+    role: Mapped[str] = mapped_column(String(16))  # admin | clinician | coordinator
+    status: Mapped[str] = mapped_column(String(12), default="invited")  # invited | active | deactivated
+    invited_by: Mapped[str] = mapped_column(String(64))
+    invited_by_name: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class ClinicianNotification(Base):
     """In-app notification shown in the clinician web workspace."""
     __tablename__ = "clinician_notifications"
