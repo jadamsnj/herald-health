@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bp_alerts import _recipients
 from clinic_admin import require_admin
 from delivery import enabled as delivery_enabled, enqueue
+from patient_language import lang_of, localize_form, t
 from models import (AssessmentAssignment, AssessmentForm, CareTask, ClinicianNotification, ClinicProfile, Patient,
                     PatientDocument, PatientExternalId, get_db)
 from patient_access import PatientDB, patient_session
@@ -97,7 +98,7 @@ LIBRARY: Dict[str, Dict[str, Any]] = {
              "questions": _freq("phq", PHQ9_ITEMS, PHQ_STEM) + [DIFFICULTY],
              "bands": [(0, 4, "Minimal"), (5, 9, "Mild"), (10, 14, "Moderate"), (15, 19, "Moderately severe"),
                        (20, 27, "Severe")],
-             "urgent": [{"question": "phq9", "min": 1, "flag": "self_harm", "patient_text": CRISIS_TEXT}]},
+             "urgent": [{"question": "phq9", "min": 1, "flag": "self_harm", "patient_text": CRISIS_TEXT, "patient_key": "assessment.crisis"}]},
     "gad7": {"name": "GAD-7 anxiety", "category": "Mood", "minutes": 2, "version": "1",
              "description": "Seven-question anxiety severity measure.",
              "questions": _freq("gad", GAD7_ITEMS, "Over the last 2 weeks, how often have you been bothered by the following problems?")
@@ -156,7 +157,7 @@ LIBRARY: Dict[str, Dict[str, Any]] = {
                        {"id": "cuff", "type": "text", "required": False,
                         "text": "What blood pressure cuff do you use at home? (Brand, if you know it.)"}],
                    "urgent": [{"question": "symptoms_now", "any_except": "none", "flag": "urgent_symptoms",
-                               "patient_text": SYMPTOM_TEXT}]},
+                               "patient_text": SYMPTOM_TEXT, "patient_key": "assessment.symptoms"}]},
     "lifestyle": {"name": "Lifestyle check-in", "category": "Lifestyle", "minutes": 2, "version": "1",
                   "description": "Salt, movement, sleep and stress in plain words. Not scored.",
                   "questions": [
@@ -355,7 +356,7 @@ async def _text_patient(db, patient, assignment):
     try:
         async with db.begin_nested():
             await enqueue(db, f"assessment:{assignment.id}", "sms", patient.phone_e164, "Herald Health",
-                          f"Your care team sent you a short questionnaire. Open your portal to answer: {public_url()}/portal",
+                          t(lang_of(patient), "sms.assessment", link=public_url() + "/portal"),
                           expires_at=_now() + timedelta(days=3))
         return True
     except HTTPException:
@@ -454,7 +455,7 @@ async def my_assessments(db: PatientDB, patient=Depends(patient_session)):
         .order_by(AssessmentAssignment.due_on))).all()
     out = []
     for a in rows:
-        form = await get_form(db, patient.clinic_id, a.form_key)
+        form = localize_form(await get_form(db, patient.clinic_id, a.form_key), lang_of(patient))
         out.append({"id": a.id, "name": form["name"], "minutes": form.get("minutes", 2), "due_on": a.due_on.isoformat(),
                     "questions": len(form["questions"])})
     return {"waiting": out}
@@ -465,7 +466,7 @@ async def my_form(assignment_id: str, db: PatientDB, patient=Depends(patient_ses
     a = await db.get(AssessmentAssignment, assignment_id)
     if not a or a.patient_id != patient.id or a.status != "assigned":
         raise HTTPException(404, "This questionnaire isn't waiting for you.")
-    form = await get_form(db, patient.clinic_id, a.form_key)
+    form = localize_form(await get_form(db, patient.clinic_id, a.form_key), lang_of(patient))
     return {"id": a.id, "name": form["name"], "minutes": form.get("minutes", 2),
             "questions": [{k: q[k] for k in ("id", "text", "type", "required", "options", "min", "max", "stem") if k in q}
                           for q in form["questions"]]}
@@ -517,8 +518,8 @@ async def submit(assignment_id: str, payload: AnswersIn, db: PatientDB, patient=
     await db.flush()
     # Patients get thanks and, where needed, safety instructions; never their score band.
     return {"status": "completed",
-            "message": "Thank you. Your care team will review your answers.",
-            "urgent_instructions": [f["patient_text"] for f in flags]}
+            "message": t(lang_of(patient), "assessment.thanks"),
+            "urgent_instructions": [t(lang_of(patient), f["patient_key"]) for f in flags]}
 
 
 # ---------- clinic library choice ----------

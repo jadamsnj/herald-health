@@ -135,7 +135,7 @@ async def roster(request: Request, tag: Optional[str] = None, q: Optional[str] =
                                         urgent_open="urgent" in bp_open[p.id], trend_open="trend" in bp_open[p.id],
                                         unread_messages=unread.get(p.id, 0), target=goals[p.id])
         rows.append({
-            "patient_id": p.id, "name": p.full_name, "age": p.age, "tags": p.tags or [],
+            "patient_id": p.id, "name": p.full_name, "age": p.age, "tags": p.tags or [], "language": p.preferred_language or "en",
             "assigned_clinician_id": p.assigned_clinician_id, "tier": tiers.get(p.id),
             "bp_avg_14d": None if sys14 is None else {"systolic": round(sys14), "diastolic": round(dia14)},
             "bp_days_14d": len(recent("systolic")), **preventive,
@@ -240,7 +240,8 @@ async def chart(patient_id: str, request: Request, days: int = 30, db: AsyncSess
         .order_by(ClinicAppointment.scheduled_start_utc))).all()
     return {
         "patient": {"patient_id": patient.id, "name": patient.full_name, "age": patient.age, "tags": patient.tags or [],
-                    "assigned_clinician_id": patient.assigned_clinician_id},
+                    "assigned_clinician_id": patient.assigned_clinician_id, "language": patient.preferred_language or "en",
+                    "bp_goal_individual": bool(patient.bp_goal_systolic)},
         "preventive": preventive_summary(series, today, open_tasks=[_task(t) for t in tasks if t.status == "open"],
                                          urgent_open=any(a.kind == "urgent" and a.status == "open" for a in bp_alerts),
                                          trend_open=any(a.kind == "trend" and a.status == "open" for a in bp_alerts),

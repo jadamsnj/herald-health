@@ -187,6 +187,29 @@ class AssessmentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([t["score"] for t in history["score_trends"]["phq9"]], [8.0, 12.0])
         self.assertEqual(history["score_trends"]["gad7"][0]["band"], "Minimal")
 
+    async def test_spanish_for_the_patient(self):
+        self.assertEqual((await self.portal.put("/api/v1/patient/language", json={"language": "fr"})).status_code, 422)
+        self.assertEqual((await self.portal.put("/api/v1/patient/language", json={"language": "es"})).json()["language"], "es")
+        data = (await self.portal.get("/api/v1/patient/my-data")).json()
+        self.assertEqual(data["language"], "es")
+        self.assertEqual(data["home"]["status"], "Todavía no hay lecturas esta semana.")
+        aid = await self.assign("phq9")
+        waiting = (await self.portal.get("/api/v1/patient/assessments")).json()["waiting"]
+        self.assertEqual(waiting[0]["name"], "Cuestionario de ánimo (PHQ-9)")
+        form = (await self.portal.get(f"/api/v1/patient/assessments/{aid}")).json()
+        self.assertEqual(form["questions"][0]["text"], "Poco interés o placer en hacer cosas")
+        self.assertEqual(form["questions"][0]["options"][3], {"value": 3, "label": "Casi todos los días"})
+        answers = {f"phq{i}": 0 for i in range(1, 10)} | {"phq9": 1}
+        done = (await self.portal.post(f"/api/v1/patient/assessments/{aid}", json={"answers": answers})).json()
+        self.assertIn("988", done["urgent_instructions"][0])
+        self.assertIn("español", done["urgent_instructions"][0])
+        # Staff still see the form and band in English.
+        detail = (await self.staff.get(f"/api/v1/doctor/assessments/{aid}")).json()
+        self.assertEqual((detail["form_name"], detail["flags"]), ("PHQ-9 depression", ["self_harm"]))
+        switched = await self.staff.put(f"/api/v1/doctor/patients/{self.patient}/language", json={"language": "en"})
+        self.assertEqual(switched.json()["label"], "English")
+        self.assertEqual((await self.portal.get("/api/v1/patient/my-data")).json()["home"]["status"], "No readings this week yet.")
+
     async def test_portal_requires_patient_session(self):
         aid = await self.assign("gad7")
         anonymous = httpx.AsyncClient(base_url=ORIGIN, transport=httpx.ASGITransport(app=app), headers={"Origin": ORIGIN})

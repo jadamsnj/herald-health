@@ -23,6 +23,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from patient_language import LAB_PLAIN_ES, lang_of, t
 from models import LabDocument, LabResult, Patient, PatientExternalId, get_db
 from patient_access import PatientDB, patient_session
 from patient_portal import _zone
@@ -480,5 +481,8 @@ async def sync_labs_job(db: AsyncSession = Depends(get_db)):
 @router.get("/api/v1/patient/my-labs")
 async def my_labs(db: PatientDB, patient=Depends(patient_session)):
     rows = (await db.scalars(select(LabResult).where(LabResult.patient_id == patient.id, LabResult.status == "final"))).all()
-    return {"markers": group_markers(rows),
-            "note": "Ranges are the lab's usual ranges. Ask your care team what your results mean for you."}
+    markers = group_markers(rows)
+    if lang_of(patient) == "es":
+        for m in markers:
+            m["plain_name"] = LAB_PLAIN_ES.get(m["code"], m["plain_name"])
+    return {"markers": markers, "note": t(lang_of(patient), "labs.note")}

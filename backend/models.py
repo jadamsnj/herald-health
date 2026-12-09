@@ -54,6 +54,7 @@ class Patient(Base):
     # Individual home BP goal set by a clinician; empty means the clinic default (130/80 unless changed).
     bp_goal_systolic: Mapped[Optional[int]] = mapped_column(Integer)
     bp_goal_diastolic: Mapped[Optional[int]] = mapped_column(Integer)
+    preferred_language: Mapped[str] = mapped_column(String(5), default="en")  # en | es: everything said to the patient
 
 
 class DailySummary(Base):
