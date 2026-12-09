@@ -39,7 +39,8 @@ async def upgrade():
                           "ALTER TABLE clinic_profiles ADD COLUMN IF NOT EXISTS enabled_assessments JSONB NOT NULL DEFAULT '[]'::jsonb;",
                           "ALTER TABLE assessment_assignments ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'portal';",
                           "ALTER TABLE assessment_assignments ADD COLUMN IF NOT EXISTS source_note VARCHAR(300);",
-                          "ALTER TABLE assessment_assignments ADD COLUMN IF NOT EXISTS document_id VARCHAR(64);"):
+                          "ALTER TABLE assessment_assignments ADD COLUMN IF NOT EXISTS document_id VARCHAR(64);",
+                          "ALTER TABLE lab_documents ADD COLUMN IF NOT EXISTS lab_name VARCHAR(60);"):
             await conn.execute(text(statement))
     await engine.dispose()
     print("Herald Health v2.7.4 schema upgrade complete.")

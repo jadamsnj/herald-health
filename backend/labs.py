@@ -48,7 +48,7 @@ MARKERS: Dict[str, dict] = {
     "2571-8": {"name": "Triglycerides", "unit": "mg/dL", "range": (None, 150), "plain": "Triglycerides",
                "synonyms": [r"triglycerides?"]},
     "2160-0": {"name": "Creatinine", "unit": "mg/dL", "range": (0.6, 1.3), "plain": "Kidney function (creatinine)",
-               "synonyms": [r"^creatinine\b(?!.*ratio)", r"creatinine,?\s*serum"]},
+               "synonyms": [r"^creatinine\b(?!.*(?:ratio|urine))", r"creatinine,?\s*serum"]},
     "33914-3": {"name": "eGFR", "unit": "mL/min/1.73m2", "range": (60, None), "plain": "Kidney filtering rate (eGFR)",
                 "synonyms": [r"\begfr\b", r"estimated gfr", r"glomerular filtration"]},
     "9318-7": {"name": "Urine albumin/creatinine ratio", "unit": "mg/g", "range": (None, 30), "plain": "Protein in urine (UACR)",
@@ -58,9 +58,9 @@ MARKERS: Dict[str, dict] = {
     "2951-2": {"name": "Sodium", "unit": "mmol/L", "range": (135, 145), "plain": "Sodium",
                "synonyms": [r"^sodium\b", r"^na\+?\b"]},
     "3094-0": {"name": "BUN", "unit": "mg/dL", "range": (7, 20), "plain": "Kidney waste (BUN)",
-               "synonyms": [r"\bbun\b", r"urea nitrogen"]},
+               "synonyms": [r"\bbun\b(?!\s*/)", r"urea nitrogen(?!\s*/)"]},
     "1742-6": {"name": "ALT", "unit": "U/L", "range": (7, 56), "plain": "Liver enzyme (ALT)",
-               "synonyms": [r"\balt\b", r"alanine aminotransferase", r"\bsgpt\b"]},
+               "synonyms": [r"^alt\b", r"alanine aminotransferase", r"\bsgpt\b"]},
     "3016-3": {"name": "TSH", "unit": "mIU/L", "range": (0.4, 4.0), "plain": "Thyroid (TSH)",
                "synonyms": [r"\btsh\b", r"thyroid stimulating"]},
 }
@@ -114,11 +114,34 @@ def pdf_text(content: bytes):
         raise HTTPException(422, "This file couldn't be read as a PDF.") from error
 
 
+# Result flags printed between the value and the range: Quest uses H/L, Labcorp spells High/Low.
+FLAG_WORDS = {"h": "H", "high": "H", "hh": "H", "l": "L", "low": "L", "ll": "L", "a": "A", "abnormal": "A",
+              "abn": "A", "critical": "A", "*": "A", "!": "A"}
+UNITS = r"(%(?: of total hgb)?|mg/dl|mmol/l|ml/min/1\.73(?:\s?m2)?|mg/g(?: creat)?|u/l|iu/l|miu/l|uiu/ml|ng/ml|g/dl)"
+
+
+def detect_lab(text: str) -> Optional[str]:
+    lower = text.lower()
+    if "quest diagnostics" in lower:
+        return "Quest Diagnostics"
+    if "labcorp" in lower or "laboratory corporation of america" in lower:
+        return "Labcorp"
+    return None
+
+
+def _normalize(line: str) -> str:
+    line = " ".join(line.split()).replace("–", "-")
+    # Quest prints "> OR = 60" and "<OR=5.6"
+    return re.sub(r"([<>])\s*or\s*=\s*", r"\1=", line, flags=re.I)
+
+
 def extract_values(text: str):
-    """Proposes (code, value, unit, range text, line) per known marker, first match wins. Drafts only."""
+    """Proposes (code, value, unit, range text, flag, line) per known marker, first match wins. Drafts only.
+    Reads the common report layouts: Quest ("LDL-CHOLESTEROL 131 H <100 mg/dL"), Labcorp ("Glucose 01 105 High
+    98 11/02/2025 mg/dL 70-99", with a test-number column and a previous-result column) and plain tables."""
     found, seen = [], set()
     for raw in text.splitlines():
-        line = " ".join(raw.split())
+        line = _normalize(raw)
         lower = line.lower()
         for code, marker in MARKERS.items():
             if code in seen:
@@ -128,23 +151,32 @@ def extract_values(text: str):
                 if not m:
                     continue
                 rest = line[m.end():]
+                # Labcorp test-number column ("01") sits before the result.
+                rest = re.sub(r"^([^\d<>]*?)\b0\d\s+(?=[<>]?\s*\d)", r"\1 ", rest, count=1)
                 v = re.search(NUMBER, rest)
                 if not v:
                     break
-                after = rest[v.end():]
-                unit = re.match(r"\s*([a-zA-Z%/][\w%/.\^]*(?:/[\w.\^]+)?)", after)
+                after = rest[v.end():].strip()
+                flag = None
+                token = re.match(r"^(\S+)\s*", after)
+                if token and token.group(1).lower() in FLAG_WORDS:
+                    flag, after = FLAG_WORDS[token.group(1).lower()], after[token.end():]
+                # Labcorp's previous result and date come next; skip them so they aren't read as the range.
+                after = re.sub(r"^[<>]?\d+(?:\.\d+)?\s+\d{1,2}/\d{1,2}/\d{2,4}\s*", "", after)
+                unit = re.search(UNITS, after, re.I)
                 rng = re.search(RANGE, after)
                 value = v.group("value").replace(" ", "")
                 found.append({"code": code, "value": float(value.lstrip("<>")), "comparator": value[0] if value[0] in "<>" else None,
                               "unit": unit.group(1) if unit else marker["unit"], "range": rng.group("range") if rng else None,
-                              "line": line[:200]})
+                              "report_flag": flag, "line": line[:200]})
                 seen.add(code)
                 break
     return found
 
 
 def collected_date(text: str) -> Optional[date]:
-    m = re.search(r"(?:collected|collection date|date collected|specimen collected)[^\d]{0,20}(\d{1,2})/(\d{1,2})/(\d{2,4})", text, re.I)
+    m = re.search(r"(?:collected|collection date|date collected|specimen collected|date of service)[^\d\n]{0,20}"
+                  r"(\d{1,2})/(\d{1,2})/(\d{2,4})", text, re.I)
     if not m:
         return None
     month, day, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -277,7 +309,7 @@ async def patient_labs(patient_id: str, request: Request, db: AsyncSession = Dep
                              .order_by(LabDocument.uploaded_at.desc()))).all()
     return {"markers": group_markers([r for r in rows if r.status == "final"]),
             "drafts": [_result(r) for r in sorted(rows, key=lambda r: r.name) if r.status == "draft"],
-            "documents": [{"id": d.id, "filename": d.filename, "pages": d.pages, "status": d.status, "extracted": d.extracted,
+            "documents": [{"id": d.id, "filename": d.filename, "pages": d.pages, "status": d.status, "extracted": d.extracted, "lab_name": d.lab_name,
                            "uploaded_at": d.uploaded_at.isoformat()} for d in docs],
             "known_markers": [{"code": c, "name": m["name"], "unit": m["unit"]} for c, m in MARKERS.items()],
             "ehr_connected": bool(os.getenv("FHIR_BASE_URL"))}
@@ -333,7 +365,9 @@ async def upload_pdf(patient_id: str, request: Request, file: UploadFile = File(
                       size_bytes=len(content), pages=pages, status="needs_review", uploaded_by=staff["clinician_id"],
                       uploaded_at=_now())
     db.add(doc)
-    when = collected_date(text) or datetime.now(_zone()).date()
+    found_date = collected_date(text)
+    when = found_date or datetime.now(_zone()).date()
+    doc.lab_name = detect_lab(text)
     drafts = []
     for found in extract_values(text):
         marker = MARKERS[found["code"]]
@@ -351,7 +385,8 @@ async def upload_pdf(patient_id: str, request: Request, file: UploadFile = File(
     db.add_all(drafts)
     await db.flush()
     return {"document_id": doc.id, "pages": pages, "drafts": [_result(d) for d in drafts],
-            "collected_on": when.isoformat(), "text_found": bool(text.strip()),
+            "collected_on": when.isoformat(), "collected_on_found": bool(found_date), "lab_name": doc.lab_name,
+            "text_found": bool(text.strip()),
             "note": "Check each value against the report, then confirm it." if drafts else
                     "No values could be read from this file. Enter them by hand from the report."}
 

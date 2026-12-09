@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import delete, select
 
-from labs import extract_values, parse_range
+from labs import collected_date, detect_lab, extract_values, parse_range
 from main import app
 from models import Base, LabDocument, LabResult, Patient, PatientExternalId, PatientSession, SessionLocal, engine
 
@@ -82,6 +82,30 @@ class LabTests(unittest.IsolatedAsyncioTestCase):
             await db.execute(delete(PatientSession).where(PatientSession.patient_id == self.patient))
             await db.execute(delete(Patient).where(Patient.clinic_id == CLINIC))
         await engine.dispose()
+
+    def test_quest_and_labcorp_layouts(self):
+        quest = "\n".join(["Quest Diagnostics Incorporated", "Collected: 11/20/2026 08:15 EST",
+                           "HEMOGLOBIN A1c 6.1 H <5.7 % of total Hgb", "HDL CHOLESTEROL 48 > OR = 40 mg/dL",
+                           "LDL-CHOLESTEROL 131 H <100 mg/dL (calc)", "UREA NITROGEN (BUN) 18 7-25 mg/dL",
+                           "BUN/CREATININE RATIO 18 6-22", "EGFR 82 > OR = 60 mL/min/1.73m2",
+                           "ALBUMIN/CREATININE RATIO, RANDOM URINE 45 H <30 mg/g creat"])
+        labcorp = "\n".join(["Labcorp", "Date Collected: 11/21/2026",
+                             "Test Current Result and Flag Previous Result and Date Units Reference Interval",
+                             "Hemoglobin A1c 01 6.1 High 5.9 05/01/2026 % 4.8-5.6", "BUN/Creatinine Ratio 01 18 9-20",
+                             "BUN 01 18 mg/dL 6-24", "Creatinine 01 1.02 0.98 05/01/2026 mg/dL 0.76-1.27",
+                             "LDL Chol Calc (NIH) 01 131 High mg/dL 0-99", "HDL Cholesterol 01 48 mg/dL >39",
+                             "TSH 01 2.150 uIU/mL 0.450-4.500"])
+        q = {f["code"]: f for f in extract_values(quest)}
+        self.assertEqual((detect_lab(quest), str(collected_date(quest))), ("Quest Diagnostics", "2026-11-20"))
+        self.assertEqual((q["4548-4"]["value"], q["4548-4"]["report_flag"], q["4548-4"]["range"]), (6.1, "H", "<5.7"))
+        self.assertEqual(parse_range(q["2085-9"]["range"]), (40, None))
+        self.assertEqual((q["3094-0"]["value"], q["33914-3"]["range"], q["9318-7"]["value"]), (18, ">=60", 45))
+        lc = {f["code"]: f for f in extract_values(labcorp)}
+        self.assertEqual((detect_lab(labcorp), str(collected_date(labcorp))), ("Labcorp", "2026-11-21"))
+        self.assertEqual((lc["4548-4"]["value"], lc["4548-4"]["range"], lc["4548-4"]["unit"]), (6.1, "4.8-5.6", "%"))
+        self.assertEqual((lc["13457-7"]["value"], lc["13457-7"]["report_flag"]), (131, "H"))
+        self.assertEqual((lc["2160-0"]["value"], lc["2160-0"]["range"]), (1.02, "0.76-1.27"))
+        self.assertEqual((lc["3094-0"]["value"], lc["3016-3"]["value"], lc["3016-3"]["unit"]), (18, 2.15, "uIU/mL"))
 
     def test_extraction_rules(self):
         found = {f["code"]: f for f in extract_values("\n".join(REPORT))}

@@ -707,6 +707,7 @@ class LabDocument(Base):
     pages: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(16), default="needs_review")  # needs_review | reviewed
     extracted: Mapped[int] = mapped_column(Integer, default=0)
+    lab_name: Mapped[Optional[str]] = mapped_column(String(60))  # Quest Diagnostics, Labcorp, ... when detected
     uploaded_by: Mapped[str] = mapped_column(String(64))
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
