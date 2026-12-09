@@ -1,0 +1,32 @@
+# Synthetic example. Copy to terraform.tfvars (git-ignored) and fill in real values.
+region = "us-east-2"
+
+clinic = {
+  clinic_id      = "clinic_example_pc"
+  clinic_name    = "Example Primary Care"
+  domain_name    = "example.heraldhealth.com"
+  hosted_zone_id = "Z0000000000000EXAMPLE"
+  timezone       = "America/New_York"
+
+  api_image = "000000000000.dkr.ecr.us-east-2.amazonaws.com/herald-api:v2.8.0"
+  web_image = "000000000000.dkr.ecr.us-east-2.amazonaws.com/herald-web:v2.8.0"
+
+  # Leave both empty to start without Open Wearables (Apple Watch through the Companion still works).
+  open_wearables_image  = ""
+  wearables_domain_name = ""
+
+  vpc_cidr    = "10.40.0.0/16"
+  db_multi_az = true # false is fine for a staging network
+  alarm_email = "ops@example.com"
+  email_from  = "care@example.heraldhealth.com"
+
+  # Bedrock stays off in the app until WINSLOW_AWS_BAA_SIGNED=true, whatever is listed here.
+  bedrock_model_ids = []
+
+  # The non-secret lines of provision_clinic.py's clinic.env that Terraform doesn't already set.
+  extra_environment = {
+    WINSLOW_AWS_BAA_SIGNED   = "false"
+    WINSLOW_MOBILE_PROVIDERS = "apple"
+    WINSLOW_CONSENT_FILE     = "consent/clinic_example_pc.md"
+  }
+}

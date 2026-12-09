@@ -68,7 +68,7 @@ Status as of 2026-12-09 (workflows 14-18 added on branch claude/project-thread-8
 | Navigation | top bar | Daily pages up front; Signals, Assessments, Lab inbox, Cohorts, Study, Commons, Connections, Settings, Admin and Help under More |
 | Study | `/study` | Study endpoints with counts and exclusions |
 
-The clinic name and colour come from the clinic's profile (`/api/v1/clinic/branding`); `NEXT_PUBLIC_CLINIC_NAME` is only a build-time fallback. For a local demo: run `python upgrade_v274.py`, then `python seed_v1_demo.py` against a demo database, start the API on 8002 with `WINSLOW_AUTH_MODE=demo`, and run `npm run build && npm start` in web-v3.
+The clinic name and colour come from the clinic's profile (`/api/v1/clinic/branding`); `NEXT_PUBLIC_CLINIC_NAME` is only a build-time fallback. For a local demo: run `python migrate.py`, then `python seed_v1_demo.py` against a demo database, start the API on 8002 with `WINSLOW_AUTH_MODE=demo`, and run `npm run build && npm start` in web-v3.
 
 ## Rules built in
 
@@ -103,7 +103,9 @@ The clinic name and colour come from the clinic's profile (`/api/v1/clinic/brand
 | `NEXT_PUBLIC_HERALD_SUPPORT_CONTACT` | Herald support phone or email shown on the help pages |
 | `FHIR_BASE_URL`, `FHIR_TOKEN_URL`, `FHIR_CLIENT_ID`, `FHIR_PRIVATE_KEY_PATH`, `FHIR_KEY_ID`, `FHIR_SCOPE`, `FHIR_SCHEDULE_FILTER` | SMART Backend Services pull of the EHR schedule |
 
-Run `python upgrade_v274.py` on existing databases. It's safe to re-run, and it adds the new tables and the `digest_subscriptions.role` column.
+Run `python migrate.py` (Alembic) before each release. It's safe to re-run; a database made by the old `upgrade_v274.py` is adopted on its first run. New schema changes: edit `models.py`, then `alembic revision --autogenerate -m "..."` from `backend/`, review the file, and commit it. `tests/test_migrations.py` fails if the migrations and models differ.
+
+Infrastructure for each clinic network is Terraform in `deploy/terraform/` (see its README).
 
 ## Open items
 
