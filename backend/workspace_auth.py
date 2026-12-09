@@ -71,6 +71,8 @@ def validate_id_token(token):
     return {"clinic_id": clinic_id(), "clinician_id": claims["sub"], "name": claims.get("name", "Clinician"), "role": role}
 
 
+# Patient-session routes with ids in the path; each checks the patient cookie itself.
+PATIENT_PREFIXES = ("/api/v1/patient/assessments",)
 PUBLIC = {"/connect", "/check-in", "/api/v1/onboarding/exchange", "/api/v1/patient/session",
           "/api/v1/patient/consent", "/api/v1/patient/providers", "/api/v1/patient/refresh-connections", "/api/v1/patient/import-history", "/api/v1/patient/device-link", "/api/v1/patient/mobile-pairing", "/api/v1/mobile/exchange",
           "/api/v1/patient/check-in", "/api/v1/patient/revoke", "/api/v1/webhooks/open-wearables",
@@ -82,7 +84,7 @@ PUBLIC = {"/connect", "/check-in", "/api/v1/onboarding/exchange", "/api/v1/patie
 async def auth_middleware(request, call_next):
     path = request.url.path
     try:
-        if path in PUBLIC or path.startswith(("/assets/", "/auth/")):
+        if path in PUBLIC or path.startswith(("/assets/", "/auth/")) or path.startswith(PATIENT_PREFIXES):
             response = await call_next(request)
         elif path in {"/api/v1/jobs/run-daily-pipeline", "/api/v1/jobs/dispatch-deliveries", "/api/v1/jobs/sync-schedule"}:
             expected = os.getenv("WINSLOW_JOB_TOKEN", "")

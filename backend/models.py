@@ -626,3 +626,44 @@ class RuleAlertEvent(Base):
     status: Mapped[str] = mapped_column(String(12), default="open")  # open | acknowledged
     acknowledged_by: Mapped[Optional[str]] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+# ---------- assessments (questionnaires) ----------
+
+class AssessmentForm(Base):
+    """A clinic's own questionnaire. Validated instruments (PHQ-9, GAD-7, ...) live in code, in assessments.LIBRARY."""
+    __tablename__ = "assessment_forms"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[Optional[str]] = mapped_column(String(500))
+    questions: Mapped[List] = mapped_column(JSONB)
+    scored: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AssessmentAssignment(Base):
+    """One questionnaire sent to one patient. repeat_every_days re-sends it after each completion."""
+    __tablename__ = "assessment_assignments"
+    __table_args__ = (Index("ix_assess_patient", "clinic_id", "patient_id", "status"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    form_key: Mapped[str] = mapped_column(String(64))  # library key or "custom:<form id>"
+    form_name: Mapped[str] = mapped_column(String(120))
+    due_on: Mapped[date] = mapped_column(Date)
+    repeat_every_days: Mapped[Optional[int]] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), default="assigned")  # assigned | completed | cancelled
+    assigned_by: Mapped[str] = mapped_column(String(64))
+    assigned_by_name: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Filled on completion
+    answers: Mapped[Dict] = mapped_column(JSONB, default=dict)
+    score: Mapped[Optional[float]] = mapped_column(Float)
+    band: Mapped[Optional[str]] = mapped_column(String(60))
+    flags: Mapped[List] = mapped_column(JSONB, default=list)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(64))
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

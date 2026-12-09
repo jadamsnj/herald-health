@@ -52,6 +52,10 @@ KIND_MESSAGES = {
                           "A 14-day blood pressure pattern is still open. Sign in to review.", "/alerts", "normal"),
     "metric_rule": ("Patient signal to review",
                     "One of the clinic's alert rules flagged a patient this morning. Sign in to review.", "/alerts", "normal"),
+    "assessment_urgent": ("Urgent questionnaire answer",
+                          "A patient's questionnaire answer needs prompt follow-up today. Sign in to review.", "/tasks", "high"),
+    "assessment_completed": ("Questionnaire completed", "A patient completed a questionnaire. Sign in to review.",
+                             "/assessments", "normal"),
     "task_due": ("Care tasks due today", "You have follow-ups due today. Sign in to see them.", "/tasks", "normal"),
     "patient_message": ("New patient message", "A patient sent the clinic a message. Sign in to read it.",
                         "/inbox", "normal"),
@@ -81,7 +85,7 @@ def payload_for(note: ClinicianNotification) -> dict:
         title, body, url, urgency = KIND_MESSAGES.get(
             note.kind, ("Herald Health update", "Sign in to Herald Health to review.", "/", "normal"))
     return {"title": title, "body": body, "url": url, "tag": note.id[:32], "urgency": urgency,
-            "require_interaction": note.kind == "bp_urgent"}
+            "require_interaction": note.kind in ("bp_urgent", "assessment_urgent")}
 
 
 def _send(sub: WebPushSubscription, message: dict) -> int:
