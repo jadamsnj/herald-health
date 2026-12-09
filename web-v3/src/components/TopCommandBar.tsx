@@ -21,6 +21,8 @@ import {
   ClipboardList,
   PieChart,
   HelpCircle,
+  Sparkles,
+  FlaskConical,
 } from "lucide-react";
 import { BackendConnectionState } from "@/lib/api";
 import { NotificationBell } from "./NotificationBell";
@@ -54,8 +56,10 @@ export function TopCommandBar({
     { href: "/alerts", label: "BP Alerts", icon: BellRing },
     { href: "/signals", label: "Signals", icon: Radar },
     { href: "/tasks", label: "Tasks", icon: ListChecks },
+    { href: "/next-steps", label: "Next steps", icon: Sparkles },
     { href: "/assessments", label: "Assessments", icon: ClipboardList },
     { href: "/cohort", label: "Cohorts", icon: PieChart },
+    { href: "/study", label: "Study", icon: FlaskConical },
     { href: "/schedule", label: "Schedule & Prep", icon: CalendarClock },
     { href: "/inbox", label: "Inbox", icon: Inbox },
     { href: "/operations", label: "Connections", icon: SlidersHorizontal },

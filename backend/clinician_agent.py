@@ -310,7 +310,7 @@ def what_changed(f: Dict[str, Any]) -> str:
     t = f["today"]
     if f["s14"] is None:
         return "No home blood pressure readings in the last 14 days."
-    cur = f"Home BP averaged {f['s14']}/{f['d14']} on {f['n14']} days ({t - timedelta(days=WINDOW - 1):%b %-d} to {t:%b %-d})"
+    cur = f"Home BP averaged {f['s14']}/{f['d14']} on {f['n14']} day{'' if f['n14'] == 1 else 's'} ({t - timedelta(days=WINDOW - 1):%b %-d} to {t:%b %-d})"
     if f["sp"] is None:
         return cur + ", the first readings on record." if f["first_reading"] and (t - f["first_reading"]).days < WINDOW else cur + "."
     direction = "up" if f["s14"] > f["sp"] else "down" if f["s14"] < f["sp"] else "unchanged"

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BellRing, Columns3, ListChecks, MessageSquare, Search } from "lucide-react";
+import { BellRing, Columns3, ListChecks, MessageSquare, Search, Stethoscope } from "lucide-react";
 import { fmtDateTime, fmtMetric, getRoster, getTags, patientHref, RosterRow } from "@/lib/herald";
 import { Badge, Card, ClinicShell, Empty, ErrorNote, bpTone } from "@/components/ui/kit";
 
@@ -137,7 +137,8 @@ export default function PatientsPage() {
                       {r.open_alerts > 0 && <Link href={`/alerts?patient=${r.patient_id}`}><Badge tone="rose"><BellRing className="h-3 w-3" /> {r.open_alerts}</Badge></Link>}
                       {r.unread_messages > 0 && <Link href={`/inbox?patient=${r.patient_id}`}><Badge tone="sapphire"><MessageSquare className="h-3 w-3" /> {r.unread_messages}</Badge></Link>}
                       {r.open_tasks > 0 && <Link href={`${patientHref(r.patient_id)}&tab=tasks`}><Badge tone="amber"><ListChecks className="h-3 w-3" /> {r.open_tasks}</Badge></Link>}
-                      {r.open_alerts + r.unread_messages + r.open_tasks === 0 && <span className="text-xs text-slate-400">None</span>}
+                      {r.needs_treatment_decision && <Link href={`${patientHref(r.patient_id)}&tab=next`} title="Home BP above goal 14+ days with no treatment change or documented reason in 28 days"><Badge tone="amber"><Stethoscope className="h-3 w-3" /> Above goal 14+ days, no change</Badge></Link>}
+                      {r.open_alerts + r.unread_messages + r.open_tasks === 0 && !r.needs_treatment_decision && <span className="text-xs text-slate-400">None</span>}
                     </div>
                   </td>
                   <td className="px-3 py-3">

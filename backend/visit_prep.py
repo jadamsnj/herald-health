@@ -314,11 +314,20 @@ async def prep_brief(db, patient: Patient, visit_date: date):
             if before and bp_block["average_7d"] else None}
     followups = (await db.scalars(select(CareTask).where(CareTask.patient_id == patient.id, CareTask.status == "open")
                                   .order_by(CareTask.due_on))).all()
+    from preventive_metrics import bp_goal_for
+    from models import AgentSuggestion
+    goal = (await bp_goal_for(db, patient.clinic_id, [patient]))[patient.id]
     talking_points = []
     if bp_block["average_7d"]:
         a = bp_block["average_7d"]
         talking_points.append(f"7-day home average {a['systolic']}/{a['diastolic']} on {a['days']} days "
-                              f"({'at' if a['systolic'] < 130 and a['diastolic'] < 80 else 'above'} the 130/80 target).")
+                              f"({'under' if a['systolic'] < goal[0] and a['diastolic'] < goal[1] else 'above'} the {goal[0]}/{goal[1]} goal).")
+    # The agent's open (or recently approved) next step goes on the brief, so the visit can close it.
+    agent = await db.scalar(select(AgentSuggestion).where(
+        AgentSuggestion.clinic_id == patient.clinic_id, AgentSuggestion.patient_id == patient.id,
+        AgentSuggestion.status.in_(("pending", "approved")),
+        AgentSuggestion.created_at >= datetime.combine(visit_date - timedelta(days=30), time.min, zone))
+        .order_by(AgentSuggestion.created_at.desc()).limit(1))
     for task in followups:
         overdue = (visit_date - task.due_on).days
         talking_points.append(f"Open follow-up: {task.title}" + (f" ({overdue} days overdue)." if overdue > 0 else "."))
@@ -351,6 +360,9 @@ async def prep_brief(db, patient: Patient, visit_date: date):
         "latest_checkin": None if not checkin else {"date": checkin.log_date.isoformat(), "symptoms": checkin.symptoms,
                                                     "note": checkin.free_text_note},
         "talking_points": talking_points,
+        "agent": None if not agent else {"id": agent.id, "status": agent.status, "what_changed": agent.what_changed,
+                                         "next_step": agent.next_step.get("text"), "step_id": agent.next_step.get("step_id"),
+                                         "options": agent.next_step.get("options", [])},
         "disclaimer": "Summary of patient-reported and device data for clinician review. Not a diagnosis.",
     }
 

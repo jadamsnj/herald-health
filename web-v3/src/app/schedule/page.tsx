@@ -107,6 +107,14 @@ function VisitRow({ visit, expanded, onToggle }: { visit: ScheduledVisit; expand
                   {p.talking_points.map((t) => <li key={t} className="flex gap-2 text-sm text-slate-800"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-sapphire-600" />{t}</li>)}
                 </ul>
               )}
+              {p.agent && (
+                <div className="mt-3 rounded-lg border border-sapphire-100 bg-sapphire-50/60 p-3 text-sm">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-sapphire-800">Next step from your protocol {p.agent.status === "pending" ? "(not yet decided)" : "(approved)"}</p>
+                  <p className="text-slate-900">{p.agent.next_step}</p>
+                  {p.agent.options.length > 0 && <p className="text-slate-600">Options: {p.agent.options.join("; ")}</p>}
+                  <Link href={`/patient?id=${encodeURIComponent(p.patient.patient_id)}&tab=next`} className="text-xs font-medium text-sapphire-700 underline">Open the full reasoning and draft</Link>
+                </div>
+              )}
               {p.triage && <p className="mt-3 text-sm text-slate-600"><span className="font-medium text-slate-800">Wearable trend:</span> {p.triage.headline}</p>}
               {p.latest_checkin?.note && <p className="mt-2 text-sm text-slate-600"><span className="font-medium text-slate-800">Patient note ({fmtDay(p.latest_checkin.date)}):</span> {p.latest_checkin.note}</p>}
             </div>

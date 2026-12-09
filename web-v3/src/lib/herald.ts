@@ -74,6 +74,7 @@ export interface PrepBrief {
   open_followups?: { id: string; title: string; due_on: string }[];
   latest_checkin: { date: string; symptoms: string[]; note: string | null } | null;
   talking_points: string[];
+  agent?: { id: string; status: "pending" | "approved"; what_changed: string; next_step: string; step_id: string | null; options: string[] } | null;
   disclaimer: string;
 }
 export interface ScheduledVisit {
@@ -240,6 +241,7 @@ export type RosterRow = {
   resting_hr: number | null; hrv: number | null; sleep_minutes: number | null; steps_7d: number | null;
   weight: number | null; spo2: number | null; last_data_at: string | null;
   open_alerts: number; unread_messages: number; open_tasks: number; next_visit: string | null;
+  needs_treatment_decision?: boolean;
 } & Preventive;
 export interface Preventive {
   bp_7d: { systolic: number; diastolic: number | null; days: number } | null;
@@ -467,3 +469,49 @@ export const deactivateStaff = (id: string) => call<StaffMemberInfo>(`/api/v1/ad
 export const reactivateStaff = (id: string) => call<StaffMemberInfo>(`/api/v1/admin/staff/${encodeURIComponent(id)}/reactivate`, { body: {} });
 export const resendStaffInvite = (id: string) => call<{ status: string }>(`/api/v1/admin/staff/${encodeURIComponent(id)}/resend-invite`, { body: {} });
 export const getStaffDirectory = () => call<{ staff: { clinician_id: string; name: string; role: string }[] }>("/api/v1/doctor/staff");
+
+// ---------- clinician agent ----------
+export type AgentCitation = { id: string; kind: "reading" | "record" | "assessment" | "lab" | "protocol" | "guideline"; label: string; detail: string; strength: "supports" | "related" };
+export type AgentSuggestion = {
+  id: string; patient_id: string; patient_name?: string | null; created_at: string; trigger: string;
+  status: "pending" | "approved" | "dismissed" | "superseded"; situation: string; situation_label: string;
+  what_changed: string; why: { text: string; citation: AgentCitation }[];
+  next_step: { text: string; step_id: string | null; options: string[]; protocol_version?: number };
+  citations: AgentCitation[]; draft_kind: "clinic_note" | "visit_agenda" | "patient_message"; draft_text: string;
+  language: string; generator: "rules" | "bedrock"; grounding: { checked?: boolean; result?: string; reason?: string; note?: string };
+  final_text: string | null; edited: boolean | null; decided_by_name: string | null; decided_at: string | null; dismiss_reason: string | null;
+};
+export type TreatmentKind = "med_start" | "med_change" | "med_stop" | "no_change_reason" | "med_list";
+export type ProtocolStep = { id: string; when: string; do: string; options: string[]; draft: AgentSuggestion["draft_kind"]; cites: string[] };
+export type Protocol = {
+  id: string; name: string; version: number; status: "draft" | "active" | "retired"; created_by_name: string; created_at: string; activated_at: string | null;
+  rules: { min_valid_days: number; recheck_days: number; drug_preferences?: string | null; steps: ProtocolStep[] };
+  document: { filename: string; size_bytes: number } | null;
+};
+export type Guideline = { id: string; source: string; version_date: string; section: string; text: string };
+export type StudyMetrics = {
+  as_of: string; patients: number;
+  sbp_change_90d: { label: string; median_mmhg: number | null; dropped_5_or_more: number; n: number; not_yet_90_days: number; missing_readings: number };
+  control_rate: { label: string; pct: number | null; n: number; excluded_too_few_readings: number };
+  followups_closed_7d: { label: string; pct: number | null; n: number };
+  days_to_treatment_decision: { label: string; median_days: number | null; n: number; still_open: number };
+  staff_minutes_per_patient_month: { label: string; value: number | null; note: string };
+  adherence_16_of_30: { label: string; pct: number | null; n: number };
+  agent: { approved: number; approved_unedited: number; dismissed: number };
+};
+export const runAgent = (pid: string) => call<AgentSuggestion>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/agent/run`, { method: "POST", body: {} });
+export const getPatientAgent = (pid: string) => call<{ suggestions: AgentSuggestion[]; can_approve: boolean }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/agent`);
+export const getAgentQueue = (status = "pending") => call<{ suggestions: AgentSuggestion[]; can_approve: boolean }>(`/api/v1/doctor/agent/suggestions?status=${status}`);
+export const approveSuggestion = (id: string, final_text: string, treatment?: { kind: TreatmentKind; detail: string }) =>
+  call<AgentSuggestion & { filed: Record<string, string> }>(`/api/v1/admin/agent/suggestions/${id}/approve`, { body: { final_text, treatment } });
+export const dismissSuggestion = (id: string, reason: string) => call<AgentSuggestion>(`/api/v1/doctor/agent/suggestions/${id}/dismiss`, { body: { reason } });
+export const recordTreatment = (pid: string, kind: TreatmentKind, detail: string, on_date?: string) =>
+  call<{ id: string }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/treatment-events`, { body: { kind, detail, on_date } });
+export const getTreatmentEvents = (pid: string) =>
+  call<{ events: { id: string; kind: TreatmentKind; on_date: string; detail: string; source: string }[] }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/treatment-events`);
+export const getProtocols = () => call<{ protocols: Protocol[]; conditions: Record<string, string>; guidelines: Guideline[]; can_edit: boolean }>("/api/v1/doctor/protocols");
+export const createProtocol = (body: { name: string; min_valid_days: number; recheck_days: number; drug_preferences?: string; steps: ProtocolStep[] }) =>
+  call<Protocol>("/api/v1/admin/protocols", { body });
+export const activateProtocol = (id: string) => call<Protocol>(`/api/v1/admin/protocols/${id}/activate`, { method: "POST", body: {} });
+export const uploadProtocolDocument = (id: string, file: File) => { const form = new FormData(); form.append("file", file); return call<{ document_id: string }>(`/api/v1/admin/protocols/${id}/document`, { form }); };
+export const getStudyMetrics = () => call<StudyMetrics>("/api/v1/doctor/study/metrics");

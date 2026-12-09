@@ -12,10 +12,11 @@ import { Sparkline } from "@/components/Sparkline";
 import { Badge, Button, Card, ClinicShell, Empty, ErrorNote, Stat, bpTone } from "@/components/ui/kit";
 import { PREVENTIVE_METRIC_ORDER, metricHelp } from "@/lib/preventiveMetrics";
 import { AssessmentsTab, GlucoseTab, LabsTab, PatientSettingsBar } from "@/components/ChartTabs";
+import { NextStepTab } from "@/components/AgentPanel";
 
-const TABS = ["overview", "assessments", "labs", "glucose", "alerts", "notes", "tasks", "journal", "time", "visits"] as const;
+const TABS = ["overview", "next", "assessments", "labs", "glucose", "alerts", "notes", "tasks", "journal", "time", "visits"] as const;
 type TabId = (typeof TABS)[number];
-const TAB_LABEL: Record<TabId, string> = { overview: "Overview", assessments: "Assessments", labs: "Labs", glucose: "Glucose", alerts: "Alert history", notes: "Notes", tasks: "Tasks",
+const TAB_LABEL: Record<TabId, string> = { overview: "Overview", next: "Next step", assessments: "Assessments", labs: "Labs", glucose: "Glucose", alerts: "Alert history", notes: "Notes", tasks: "Tasks",
   journal: "Check-ins", time: "Time log", visits: "Visits" };
 const PERIODS = [7, 14, 30, 90];
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -77,6 +78,7 @@ export default function PatientChartPage() {
       </nav>
 
       {tab === "overview" && <Overview chart={chart} bp={bp} days={days} setDays={setDays} />}
+      {tab === "next" && <NextStepTab pid={pid} />}
       {tab === "assessments" && <AssessmentsTab pid={pid} />}
       {tab === "labs" && <LabsTab pid={pid} />}
       {tab === "glucose" && <GlucoseTab pid={pid} />}
