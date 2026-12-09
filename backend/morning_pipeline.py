@@ -91,6 +91,14 @@ async def run_pipeline(db, target_date, phase):
                 labs = await pull_labs(db, clinic, since_days=30)
         except Exception as error:  # EHR outages must not block the worklist
             failures.append({"stage": "labs", "code": type(error).__name__})
+    agent = None
+    if phase == "prepare":
+        from clinician_agent import morning_run
+        try:
+            async with db.begin_nested():
+                agent = await morning_run(db, clinic)
+        except Exception as error:  # the agent must never block the worklist
+            failures.append({"stage": "agent", "code": type(error).__name__})
     calendars = None
     if phase == "prepare":
         from calendar_feeds import sync_clinic_calendars
@@ -123,7 +131,7 @@ async def run_pipeline(db, target_date, phase):
         from care_management import notify_due_tasks
         await notify_due_tasks(db, clinic, target_date)
     result = {"status": "partial" if failures else "completed", "date": target_date.isoformat(), "phase": phase,
-              "wearable_patients_synced": synced, "summaries_prepared": summaries, "deliveries_queued": deliveries, "notifications_created": notifications, "bp_trends": bp_trends, "rule_alerts": rule_alerts, "schedule": schedule, "calendars": calendars, "labs": labs,
+              "wearable_patients_synced": synced, "summaries_prepared": summaries, "deliveries_queued": deliveries, "notifications_created": notifications, "bp_trends": bp_trends, "rule_alerts": rule_alerts, "schedule": schedule, "calendars": calendars, "labs": labs, "agent": agent,
               "delivery_enabled": delivery_enabled(), "failures": failures, **scoring}
     # JSONB stores dates as strings, not native dates.
     result["summary_date"] = target_date.isoformat()

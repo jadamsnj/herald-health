@@ -792,3 +792,67 @@ class GlucoseDaily(Base):
     max_mg_dl: Mapped[float] = mapped_column(Float)
     source: Mapped[str] = mapped_column(String(20), default="dexcom")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+# ---------- clinician agent ----------
+
+class ClinicProtocol(Base):
+    """A clinic's own BP treatment protocol, uploaded by an admin. One version is active at a time; older
+    versions are kept so every agent suggestion can show which version it applied."""
+    __tablename__ = "clinic_protocols"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), default="draft")  # draft | active | retired
+    rules: Mapped[Dict] = mapped_column(JSONB, default=dict)  # target, min_valid_days, recheck_days, steps
+    document_id: Mapped[Optional[str]] = mapped_column(String(36))  # the clinic's own written protocol (patient_documents)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_by_name: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    activated_by: Mapped[Optional[str]] = mapped_column(String(64))
+    activated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class TreatmentEvent(Base):
+    """A documented treatment decision: a medication started or changed, or a reason not to change."""
+    __tablename__ = "treatment_events"
+    __table_args__ = (Index("ix_treatment_patient_on", "clinic_id", "patient_id", "on_date"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    on_date: Mapped[date] = mapped_column(Date)
+    kind: Mapped[str] = mapped_column(String(20))  # med_start | med_change | med_stop | no_change_reason | med_list
+    detail: Mapped[str] = mapped_column(String(1000))
+    source: Mapped[str] = mapped_column(String(20), default="staff")  # staff | agent | ehr | import
+    recorded_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AgentSuggestion(Base):
+    """One run of the clinician agent for one patient: what changed, why, the protocol step, the citations
+    and a draft. Nothing reaches the patient or the record until an admin approves it."""
+    __tablename__ = "agent_suggestions"
+    __table_args__ = (Index("ix_agent_clinic_status", "clinic_id", "status"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    trigger: Mapped[str] = mapped_column(String(20))  # morning | staff
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # pending | approved | dismissed | superseded
+    situation: Mapped[str] = mapped_column(String(30))  # protocol condition id, or thin_data / no_protocol / at_target
+    what_changed: Mapped[str] = mapped_column(String(600))
+    why: Mapped[List] = mapped_column(JSONB, default=list)       # [{text, citation}]
+    next_step: Mapped[Dict] = mapped_column(JSONB, default=dict)  # {text, step_id, options, protocol_id, protocol_version}
+    citations: Mapped[List] = mapped_column(JSONB, default=list)  # [{id, kind, label, detail, strength}]
+    draft_kind: Mapped[str] = mapped_column(String(20))           # patient_message | clinic_note | visit_agenda
+    draft_text: Mapped[str] = mapped_column(String(4000))
+    language: Mapped[str] = mapped_column(String(5), default="en")
+    generator: Mapped[str] = mapped_column(String(20), default="rules")  # rules | bedrock
+    grounding: Mapped[Dict] = mapped_column(JSONB, default=dict)
+    final_text: Mapped[Optional[str]] = mapped_column(String(4000))
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    decided_by: Mapped[Optional[str]] = mapped_column(String(64))
+    decided_by_name: Mapped[Optional[str]] = mapped_column(String(160))
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    dismiss_reason: Mapped[Optional[str]] = mapped_column(String(300))

@@ -123,6 +123,8 @@ async def roster(request: Request, tag: Optional[str] = None, q: Optional[str] =
             .order_by(ClinicAppointment.scheduled_start_utc))).all():
         next_visit.setdefault(appt.patient_id, appt.scheduled_start_utc.isoformat())
 
+    from clinician_agent import above_goal_14d, treated_since
+    treated = await treated_since(db, clinic, ids, today - timedelta(days=28))
     rows = []
     for p in patients:
         s = series.get(p.id, {})
@@ -144,6 +146,9 @@ async def roster(request: Request, tag: Optional[str] = None, q: Optional[str] =
             "last_data_at": max(syncs).isoformat() if syncs else None,
             "open_alerts": open_bp.get(p.id, 0) + open_rules.get(p.id, 0), "unread_messages": unread.get(p.id, 0),
             "open_tasks": tasks.get(p.id, 0), "next_visit": next_visit.get(p.id),
+            # Worklist flag: above goal 14+ days and no treatment change or documented reason in 28 days.
+            "needs_treatment_decision": p.id not in treated and len(recent("systolic")) >= 6
+                                        and above_goal_14d(s.get("systolic", {}), s.get("diastolic", {}), goals[p.id], today),
         })
     rank = {a: i for i, a in enumerate(ACTION_ORDER)}
     rows.sort(key=lambda r: (rank.get(r["next_action"], len(rank)), -(r["followup_overdue_days"] or 0), r["name"]))
