@@ -21,6 +21,7 @@ from daily_scoring import score_clinic_day
 from delivery import dispatch, enabled as delivery_enabled, enqueue
 from models import DailyTriageScore, DeliveryOutbox, PipelineRun, Patient, DeviceConnection, RoundsSourcePreference, WearableHistoryRequest, SessionLocal, WearableEnrollment, get_db
 from wearables_bridge import Enrollment, reconcile
+from worklist_delivery import notify_worklist_ready
 from workspace_auth import clinic_id, demo_mode, public_url, require_operator
 
 router = APIRouter(tags=["Daily operations"])
@@ -86,20 +87,14 @@ async def run_pipeline(db, target_date, phase):
                 except (HTTPException, RuntimeError):
                     failures.append({"patient_id": patient_id, "stage": "summaries", "code": "GENERATION_FAILED"})
     deliveries = 0
-    if phase in {"digest", "catchup"} and delivery_enabled():
-        recipients = [("email", os.getenv("WINSLOW_DOCTOR_EMAIL")), ("sms", os.getenv("WINSLOW_DOCTOR_PHONE") if scoring["action_required"] > 0 else None)]
-        for channel, recipient in recipients:
-            if not recipient:
-                continue
-            try:
-                async with db.begin_nested():
-                    await enqueue(db, f"{key}:{channel}:{recipient}", channel, recipient,
-                        "Herald Health workspace update", "Your Herald Health review queue is ready. Sign in to review: " + public_url() + "/#digest")
-                deliveries += 1
-            except HTTPException as error:
-                failures.append({"stage": "delivery", "code": error.status_code})
+    notifications = 0
+    if phase in {"digest", "catchup"}:
+        sent = await notify_worklist_ready(db, clinic, target_date)
+        notifications = sent["web"]
+        deliveries = sent["email"] + sent["sms"]
+        failures.extend(f for f in sent["failures"] if f.get("code") != "DISABLED")
     result = {"status": "partial" if failures else "completed", "date": target_date.isoformat(), "phase": phase,
-              "wearable_patients_synced": synced, "summaries_prepared": summaries, "deliveries_queued": deliveries,
+              "wearable_patients_synced": synced, "summaries_prepared": summaries, "deliveries_queued": deliveries, "notifications_created": notifications,
               "delivery_enabled": delivery_enabled(), "failures": failures, **scoring}
     # JSONB stores dates as strings, not native dates.
     result["summary_date"] = target_date.isoformat()

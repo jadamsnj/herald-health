@@ -53,6 +53,7 @@ from source_readings import store_reading
 from wearables_bridge import router as wearables_router, connection_status
 from daily_scoring import score_clinic_day
 from triage_engine import evaluate_rpm_codes_2026
+from worklist_delivery import router as worklist_router
 from workspace_auth import router as auth_router, auth_middleware, demo_mode, clinic_id as configured_clinic
 from patient_access import router as patient_router
 from mobile_pairing import router as mobile_router
@@ -71,6 +72,7 @@ app.include_router(pipeline_router)
 app.include_router(plan_router)
 app.include_router(spot_router)
 app.include_router(wearables_router)
+app.include_router(worklist_router)
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=WEB_ROOT), name="assets")
 

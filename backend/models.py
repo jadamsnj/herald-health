@@ -339,3 +339,29 @@ class WebhookRetryWindow(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
+
+
+class DigestSubscription(Base):
+    """How one clinician receives the 7 AM worklist: in-app, email and/or text."""
+    __tablename__ = "digest_subscriptions"
+    clinician_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    channels: Mapped[List[str]] = mapped_column(JSONB, default=lambda: ["web"])
+    email: Mapped[Optional[str]] = mapped_column(String(254))
+    phone_e164: Mapped[Optional[str]] = mapped_column(String(16))
+    sms_only_when_action_required: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ClinicianNotification(Base):
+    """In-app notification shown in the clinician web workspace."""
+    __tablename__ = "clinician_notifications"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_id: Mapped[str] = mapped_column(String(64), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(String(600))
+    link: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
