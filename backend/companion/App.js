@@ -3,6 +3,7 @@ import {Platform, ScrollView, Text, TextInput, Pressable, StyleSheet} from 'reac
 import SDK, {OWLogLevel} from 'open-wearables';
 import {httpsOrigin, pairPhone, startSharing, disconnect} from './flow.mjs';
 import {clearCompanionToken, storeCompanionToken} from './companionToken';
+import {deviceLanguage, say} from './strings.mjs';
 
 const clinic = process.env.EXPO_PUBLIC_WINSLOW_URL;
 const origin = process.env.EXPO_PUBLIC_OPEN_WEARABLES_URL;
@@ -15,6 +16,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
   const [message, setMessage] = useState('');
+  const [lang, setLang] = useState(deviceLanguage());
   useEffect(() => {
     let subscription;
     try {
@@ -33,20 +35,22 @@ export default function App() {
   async function run(action) {
     setBusy(true);
     try { setMessage(await action()); }
-    catch (e) { setMessage(e.message || 'Check the connection and try again.'); }
+    catch (e) { setMessage(e.message || say('Check the connection and try again.', 'en')); }
     finally { setPaired(Boolean(SDK.getStoredCredentials().userId)); setBusy(false); }
   }
   function button(label, action) {
     return <Pressable accessibilityRole="button" accessibilityState={{disabled:busy || !ready}}
       disabled={busy || !ready} style={[styles.button, (busy || !ready) && {opacity:0.5}]}
-      onPress={() => run(action)}><Text style={styles.buttonText}>{label}</Text></Pressable>;
+      onPress={() => run(action)}><Text style={styles.buttonText}>{say(label, lang)}</Text></Pressable>;
   }
   return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+    <Pressable accessibilityRole="button" onPress={() => setLang(lang === 'es' ? 'en' : 'es')} style={styles.lang}>
+      <Text style={styles.langText}>{say('Español', lang)}</Text></Pressable>
     <Text style={styles.brand}>Herald Health Companion</Text>
     <Text accessibilityRole="header" style={styles.title}>{hub}</Text>
-    <Text style={styles.copy}>Enter the code from your private clinic invitation on the phone that holds your health data.</Text>
-    <Text style={styles.label}>Clinic pairing code</Text>
-    <TextInput value={code} onChangeText={setCode} accessibilityLabel="Clinic pairing code"
+    <Text style={styles.copy}>{say('Enter the code from your private clinic invitation on the phone that holds your health data.', lang)}</Text>
+    <Text style={styles.label}>{say('Clinic pairing code', lang)}</Text>
+    <TextInput value={code} onChangeText={setCode} accessibilityLabel={say('Clinic pairing code', lang)}
       autoCapitalize="characters" autoCorrect={false} maxLength={40} style={styles.input}/>
     {button(paired ? 'Refresh pairing' : 'Pair this phone', async () => {
       await pairPhone({sdk:SDK, platform, code, clinic, origin, storeCompanionToken});
@@ -54,7 +58,7 @@ export default function App() {
       return 'Phone paired. Review your health permissions to start sharing.';
     })}
     {paired && <>
-      <Text style={styles.copy}>Share selected heart rate and sleep readings from the last 21 days and future syncs. Manage access in your phone’s health settings.</Text>
+      <Text style={styles.copy}>{say('Share selected heart rate and sleep readings from the last 21 days and future syncs. Manage access in your phone’s health settings.', lang)}</Text>
       {button('Review permissions and sync', () => startSharing(SDK, platform))}
       {button('Disconnect this phone', async () => {
         try { await disconnect(SDK, origin, platform); }
@@ -62,7 +66,7 @@ export default function App() {
         return 'Phone disconnected. Your clinic retains readings already received.';
       })}
     </>}
-    <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.copy}>{message}</Text>
+    <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.copy}>{say(message, lang)}</Text>
   </ScrollView>;
 }
 const styles = StyleSheet.create({
@@ -72,5 +76,7 @@ const styles = StyleSheet.create({
   label:{fontSize:15,fontWeight:'600',color:'#162e35',marginTop:12},
   input:{marginVertical:8,padding:14,borderWidth:1,borderColor:'#6a8385',backgroundColor:'white',fontSize:16,color:'#162e35'},
   button:{minHeight:48,justifyContent:'center',backgroundColor:'#214451',marginTop:10,padding:12},
+  lang:{position:'absolute',top:24,right:24,minHeight:44,paddingHorizontal:14,justifyContent:'center',borderWidth:1,borderColor:'#214451'},
+  langText:{fontSize:16,fontWeight:'600',color:'#214451'},
   buttonText:{fontSize:16,fontWeight:'600',color:'white',textAlign:'center'}
 });
