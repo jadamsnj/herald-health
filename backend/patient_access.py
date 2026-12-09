@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from wearable_history import import_history
 from source_monitoring import source_rows
 from device_registry import ow_client, mobile_options, cloud_choices, connection_rows, verify_connections
-from models import MobilePairing, WearableHistoryRequest, DeviceConnection, Patient, PatientDailyCheckIn, PatientInvitation, PatientSession, WearableEnrollment, DailyTriageScore, DeliveryOutbox, get_db
+from models import MobileDeviceToken, MobilePairing, WearableHistoryRequest, DeviceConnection, Patient, PatientDailyCheckIn, PatientInvitation, PatientSession, WearableEnrollment, DailyTriageScore, DeliveryOutbox, get_db
 from workspace_auth import check_origin, clinic_id, demo_mode, public_url, require_operator
 
 router = APIRouter(tags=["Patient access"])
@@ -275,6 +275,8 @@ async def revoke(response: Response, db: PatientDB, patient=Depends(patient_sess
     await db.execute(delete(WearableHistoryRequest).where(WearableHistoryRequest.patient_id == patient.id,
                                                          WearableHistoryRequest.status == "pending"))
     await db.execute(delete(MobilePairing).where(MobilePairing.patient_id == patient.id))
+    await db.execute(update(MobileDeviceToken).where(MobileDeviceToken.patient_id == patient.id,
+                                                     MobileDeviceToken.revoked_at.is_(None)).values(revoked_at=now()))
     await db.execute(delete(PatientSession).where(PatientSession.patient_id == patient.id))
     await db.execute(delete(PatientInvitation).where(PatientInvitation.patient_id == patient.id))
     response.delete_cookie("winslow_patient", path="/api/v1/patient")

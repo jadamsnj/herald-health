@@ -9,8 +9,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from daily_scoring import score_clinic_day
-from models import DailySummary, DeviceConnection, MobileDeviceToken, Patient, WearableEnrollment, get_db
+from models import DeviceConnection, MobileDeviceToken, Patient, WearableEnrollment, get_db
+from source_readings import store_reading
 from spot_observations import Observation, record as record_spot_observation
+from workspace_auth import clinic_id
 
 mobile_companion_router = APIRouter(prefix="/api/v1/mobile", tags=["Companion & BLE Band Intake"])
 
@@ -41,7 +43,8 @@ async def require_mobile_device(
         raise HTTPException(410, "Patient sharing consent has been stopped.")
 
     patient = await db.scalar(
-        select(Patient).where(Patient.id == dev.patient_id, Patient.is_active.is_(True))
+        select(Patient).where(Patient.id == dev.patient_id, Patient.is_active.is_(True),
+                              Patient.clinic_id == clinic_id())
     )
     if not patient:
         raise HTTPException(404, "Patient record inactive.")
@@ -106,12 +109,14 @@ async def ingest_winslow_band_summary(
         "active_strain_score": payload.active_strain_score,
         "high_exertion_prev_day": float(payload.active_strain_score or 0.0) >= 16.5,
     }
-    stmt = pg_insert(DailySummary).values(**values)
-    stmt = stmt.on_conflict_do_update(
-        constraint="uq_patient_summary_date",
-        set_={k: stmt.excluded[k] for k in values if k not in ("patient_id", "summary_date")},
-    )
-    await db.execute(stmt)
+    # Go through the source-attributed path: the band reading is archived per device and
+    # only becomes the day's rounds row when no other source owns that day (or staff prefer the band).
+    selected = await store_reading(db, values, {
+        "hrv_method": "rmssd" if payload.hrv_rmssd_ms is not None else None,
+        "wear_time_basis": "sensor_skin_contact",
+        "firmware_version": payload.firmware_version,
+        "battery_pct": payload.battery_pct,
+    })
 
     conn_stmt = pg_insert(DeviceConnection).values(
         patient_id=patient.id,
@@ -132,4 +137,4 @@ async def ingest_winslow_band_summary(
     )
     await db.execute(conn_stmt)
     await score_clinic_day(db, patient.clinic_id, payload.summary_date, patient_id=patient.id)
-    return {"status": "band_summary_ingested", "summary_date": payload.summary_date}
+    return {"status": "band_summary_ingested", "summary_date": payload.summary_date, "selected_for_rounds": selected}
