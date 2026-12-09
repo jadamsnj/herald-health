@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { BackendConnectionState } from "@/lib/api";
 import { NotificationBell } from "./NotificationBell";
+import { useBranding } from "@/lib/useBranding";
 
 interface TopCommandBarProps {
   reportDate?: string;
@@ -39,6 +40,7 @@ export function TopCommandBar({
   backend,
 }: TopCommandBarProps) {
   const pathname = usePathname();
+  const { name: clinicName } = useBranding("Clinic workspace");
 
   const navItems = [
     { href: "/", label: "Worklist", icon: Activity },
@@ -48,6 +50,7 @@ export function TopCommandBar({
     { href: "/cohort", label: "Cohort", icon: FileSpreadsheet },
     { href: "/operations", label: "Connections", icon: SlidersHorizontal },
     { href: "/settings", label: "Settings", icon: Settings },
+    { href: "/admin", label: "Admin", icon: ShieldCheck },
   ];
 
   return (
@@ -66,7 +69,7 @@ export function TopCommandBar({
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">
-                {process.env.NEXT_PUBLIC_CLINIC_NAME || "Clinic workspace"}
+                {clinicName}
               </p>
             </div>
           </Link>

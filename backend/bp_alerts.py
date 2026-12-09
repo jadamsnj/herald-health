@@ -39,12 +39,19 @@ class AlertConfig:
     rising_half_delta_mmhg: float = 5
 
 
-def config() -> AlertConfig:
-    raw = os.getenv("WINSLOW_BP_ALERT_CONFIG")
-    if not raw:
-        return AlertConfig()
+def config(overrides: dict | None = None) -> AlertConfig:
+    """Defaults, then WINSLOW_BP_ALERT_CONFIG (JSON), then the clinic's own saved settings."""
     known = AlertConfig.__dataclass_fields__
-    return AlertConfig(**{k: v for k, v in json.loads(raw).items() if k in known})
+    merged = {}
+    for source in (json.loads(os.getenv("WINSLOW_BP_ALERT_CONFIG") or "{}"), overrides or {}):
+        merged.update({k: v for k, v in source.items() if k in known})
+    return AlertConfig(**merged)
+
+
+async def clinic_config(db, clinic: str) -> AlertConfig:
+    from models import ClinicProfile
+    profile = await db.get(ClinicProfile, clinic)
+    return config(profile.bp_alert_config if profile else None)
 
 
 def _zone():
@@ -70,11 +77,15 @@ async def _notify(db, clinic, clinician_id, key, kind, title, body, patient_id):
 
 # ---------- urgent: evaluated as each reading is recorded ----------
 
+# No clinic may set its very-high threshold below this, so lower readings skip the settings lookup.
+URGENT_FLOOR = (160, 100)
+
+
 async def on_blood_pressure(db, patient, observation_id: str, payload: dict):
-    cfg = config()
     systolic, diastolic = payload.get("systolic"), payload.get("diastolic")
-    if systolic is None or diastolic is None:
+    if systolic is None or diastolic is None or (systolic < URGENT_FLOOR[0] and diastolic < URGENT_FLOOR[1]):
         return None
+    cfg = await clinic_config(db, patient.clinic_id)
     if systolic < cfg.urgent_systolic and diastolic < cfg.urgent_diastolic:
         return None
     alert_id = _id("urgent", observation_id)
@@ -158,7 +169,7 @@ async def _daily_means(db, clinic, end, cfg):
 
 
 async def evaluate_trends(db, clinic: str, target_date: date):
-    cfg = config()
+    cfg = await clinic_config(db, clinic)
     patients = {p.id: p for p in (await db.scalars(select(Patient).where(
         Patient.clinic_id == clinic, Patient.is_active.is_(True)))).all()}
     means = await _daily_means(db, clinic, target_date, cfg)

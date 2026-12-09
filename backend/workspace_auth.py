@@ -76,7 +76,7 @@ PUBLIC = {"/connect", "/check-in", "/api/v1/onboarding/exchange", "/api/v1/patie
           "/api/v1/patient/check-in", "/api/v1/patient/revoke", "/api/v1/webhooks/open-wearables",
           "/api/v1/mobile/spot-observations", "/api/v1/mobile/band/daily-summary",
           "/api/v1/patient/my-data", "/api/v1/patient/notes", "/api/v1/patient/messages", "/api/v1/patient/assistant",
-          "/api/v1/portal/sign-in-link"}
+          "/api/v1/portal/sign-in-link", "/api/v1/clinic/branding"}
 
 
 async def auth_middleware(request, call_next):

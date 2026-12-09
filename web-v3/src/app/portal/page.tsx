@@ -8,6 +8,7 @@ import {
   PortalMessage, requestSignInLink, sendMyMessage,
 } from "@/lib/herald";
 import { BPChart } from "@/components/BPChart";
+import { useBranding } from "@/lib/useBranding";
 import { Badge, bpTone, Button, Card, ErrorNote, Stat } from "@/components/ui/kit";
 
 type Tab = "readings" | "messages" | "notes" | "assistant";
@@ -67,6 +68,7 @@ export default function PatientPortal() {
 }
 
 function Frame({ children }: { children: React.ReactNode }) {
+  const { name: clinicName } = useBranding("Your care team");
   return (
     <div className="min-h-screen bg-canvas">
       <header className="border-b border-silver-200 bg-surface">
@@ -75,7 +77,7 @@ function Frame({ children }: { children: React.ReactNode }) {
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sapphire-700 text-white"><ShieldCheck className="h-4 w-4" /></div>
             <div>
               <p className="text-sm font-semibold text-slate-900">Herald Health</p>
-              <p className="text-[11px] text-slate-500">{process.env.NEXT_PUBLIC_CLINIC_NAME || "Your care team"}</p>
+              <p className="text-[11px] text-slate-500">{clinicName}</p>
             </div>
           </div>
           <Link href="/connect" className="text-sm font-medium text-sapphire-700 hover:underline">Devices &amp; sharing</Link>

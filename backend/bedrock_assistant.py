@@ -17,7 +17,8 @@ MAX_TURNS = 5
 
 def assistant_configuration():
     config = agent_configuration()
-    model = os.getenv("BEDROCK_ASSISTANT_MODEL_ID", "").strip()
+    from hipaa import phi_to_cloud_ai_allowed
+    model = os.getenv("BEDROCK_ASSISTANT_MODEL_ID", "").strip() if phi_to_cloud_ai_allowed() else ""
     if model and not config["configured"]:
         return {**config, "configured": True, "mode": DIRECT_MODE, "model_id": model}
     return config

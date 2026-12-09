@@ -12,8 +12,8 @@ import httpx
 from sqlalchemy import delete, select
 
 from main import app
-from models import (Base, ClinicianNotification, ClinicNote, DigestSubscription, Patient, PortalMessage, SessionLocal,
-                    engine)
+from models import (Base, ClinicianNotification, ClinicNote, DigestSubscription, Patient, PortalMessage, RateLimitBucket,
+                    SessionLocal, engine)
 from spot_observations import Observation, Source, record
 
 CLINIC = "clinic_portal_validation"
@@ -52,6 +52,7 @@ class PatientPortalTests(unittest.IsolatedAsyncioTestCase):
             for table in (ClinicianNotification, DigestSubscription, PortalMessage, ClinicNote):
                 await db.execute(delete(table).where(table.clinic_id == CLINIC))
             await db.execute(delete(Patient).where(Patient.clinic_id == CLINIC))
+            await db.execute(delete(RateLimitBucket))
         await engine.dispose()
 
     async def sign_in(self, browser, patient_id):

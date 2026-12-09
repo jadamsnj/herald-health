@@ -136,3 +136,29 @@ export function todayIso() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
+
+// ---------- clinic network (branding, admin, access log, security) ----------
+export interface Branding {
+  clinic_id: string; display_name: string; short_name: string; accent_color: string;
+  logo_url: string | null; support_phone_e164: string | null; provisioned: boolean;
+}
+export interface BPAlertSettings {
+  urgent_systolic?: number; urgent_diastolic?: number; trend_window_days?: number; trend_min_days?: number;
+  elevated_mean_systolic?: number; elevated_mean_diastolic?: number;
+  rising_slope_mmhg_per_day?: number; rising_half_delta_mmhg?: number;
+}
+export interface ClinicProfile extends Branding {
+  timezone: string; public_url: string; plan: string; status: string;
+  enabled_providers: string[]; bp_alert_config: BPAlertSettings; created_by: string; updated_at: string;
+}
+export interface AuditEvent {
+  at: string; actor_type: string; actor_id: string | null; actor_role: string | null; method: string;
+  route: string; patient_id: string | null; status_code: number; request_id: string;
+}
+export interface ReadinessCheck { check: string; ok: boolean; detail: string; severity: "required" | "recommended" }
+export const getBranding = () => call<Branding>("/api/v1/clinic/branding");
+export const getClinicProfile = () => call<ClinicProfile>("/api/v1/admin/clinic");
+export const saveClinicProfile = (p: Partial<ClinicProfile>) => call<ClinicProfile>("/api/v1/admin/clinic", { method: "PUT", body: p });
+export const getAuditLog = (patientId?: string) =>
+  call<{ events: AuditEvent[] }>(`/api/v1/admin/audit?limit=200${patientId ? `&patient_id=${encodeURIComponent(patientId)}` : ""}`);
+export const getSecurityPosture = () => call<{ ready: boolean; checks: ReadinessCheck[] }>("/api/v1/admin/security-posture");

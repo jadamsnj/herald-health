@@ -64,9 +64,12 @@ from mobile_companion_ingest import mobile_companion_router
 from monitoring_plans import router as plan_router
 from spot_observations import router as spot_router
 from morning_pipeline import router as pipeline_router, lifespan
+from hipaa import audit_middleware
+from clinic_admin import router as clinic_admin_router
 
 app = FastAPI(title="Herald Health Preventive Triage & Clinical Agent API", version="2.7.4", lifespan=lifespan)
 app.middleware("http")(auth_middleware)
+app.middleware("http")(audit_middleware)  # outermost, so rejected requests are logged too
 app.include_router(auth_router)
 app.include_router(patient_router)
 app.include_router(mobile_router)
@@ -79,6 +82,7 @@ app.include_router(worklist_router)
 app.include_router(bp_alerts_router)
 app.include_router(visit_prep_router)
 app.include_router(portal_router)
+app.include_router(clinic_admin_router)
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=WEB_ROOT), name="assets")
 

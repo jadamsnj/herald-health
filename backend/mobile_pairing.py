@@ -38,7 +38,9 @@ class SDKCredentials(BaseModel):
 async def issue_code(payload: MobileDevice, db: PatientDB, patient=Depends(patient_session)):
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:clinic, 0))"), {"clinic": patient.clinic_id})
     enrollment = await enrolled(db, patient)
-    if payload.provider not in configured_providers():
+    from clinic_admin import allowed_providers
+    allowed = await allowed_providers(db)
+    if payload.provider not in configured_providers() or (allowed is not None and payload.provider not in allowed):
         raise HTTPException(409, "Mobile pairing is unavailable for this clinic.")
     try:
         async with ow_client() as client:

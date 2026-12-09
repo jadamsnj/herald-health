@@ -2,7 +2,7 @@
 from datetime import date, datetime, timezone
 import hashlib
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -18,6 +18,7 @@ mobile_companion_router = APIRouter(prefix="/api/v1/mobile", tags=["Companion & 
 
 
 async def require_mobile_device(
+    request: Request,
     authorization: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ) -> tuple[Patient, MobileDeviceToken]:
@@ -48,6 +49,7 @@ async def require_mobile_device(
     )
     if not patient:
         raise HTTPException(404, "Patient record inactive.")
+    request.state.patient_id = patient.id  # for the access log
     return patient, dev
 
 

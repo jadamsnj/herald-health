@@ -188,6 +188,8 @@ async def lifespan(app):
         if any(not os.getenv(key) for key in required):
             raise RuntimeError("Production clinician access and consent configuration is incomplete")
         public_url()
+    from hipaa import enforce_on_startup
+    enforce_on_startup()
     scheduler = None
     if os.getenv("WINSLOW_SCHEDULER_ENABLED") == "true":
         scheduler = AsyncIOScheduler(timezone=ZoneInfo(os.getenv("WINSLOW_TIMEZONE", "America/New_York")))

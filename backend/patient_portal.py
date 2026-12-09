@@ -22,7 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models import (BPAlert, ClinicianNotification, ClinicNote, DailySummary, DigestSubscription, Patient,
                     PatientInvitation, PortalMessage, SpotObservation, WearableEnrollment, get_db)
 from patient_access import PatientDB, patient_session, token_hash
-from workspace_auth import clinic_id, public_url, require_operator
+from hipaa import client_ip, limit_setting, rate_limit
+from workspace_auth import check_origin, clinic_id, public_url, require_operator
 
 router = APIRouter(tags=["Patient portal"])
 DISCLAIMER = ("This explains your own readings. It is not medical advice or a diagnosis. For urgent symptoms "
@@ -291,6 +292,8 @@ class AskIn(BaseModel):
 
 @router.post("/api/v1/patient/assistant")
 async def ask_assistant(payload: AskIn, db: PatientDB, patient=Depends(patient_session)):
+    await rate_limit("assistant:" + patient.id, limit_setting("WINSLOW_ASSISTANT_DAILY_LIMIT", 30), timedelta(days=1),
+                     "You've reached today's limit for questions. Message your care team, or try again tomorrow.")
     data = await patient_data(db, patient, 30)
     prompt = f"Patient question: {payload.question}\n\nJSON:\n{json.dumps(_deidentified(data), default=str)}"
     answer = await asyncio.to_thread(_converse, ASSISTANT_SYSTEM, prompt)
@@ -302,6 +305,8 @@ async def ask_assistant(payload: AskIn, db: PatientDB, patient=Depends(patient_s
 async def draft_reply(patient_id: str, request: Request, db: AsyncSession = Depends(get_db)):
     staff = require_operator(request)
     patient = await _clinic_patient(db, patient_id, staff["clinic_id"])
+    await rate_limit("draft:" + staff["clinician_id"], limit_setting("WINSLOW_DRAFT_DAILY_LIMIT", 300), timedelta(days=1),
+                     "Daily draft limit reached. Write this reply yourself, or try again tomorrow.")
     data = await patient_data(db, patient, 30)
     thread = [{"from": m.author_type, "body": m.body} for m in (await _thread(db, staff["clinic_id"], patient_id, 10))]
     alerts = [{"kind": a.kind, "details": a.details} for a in (await db.scalars(select(BPAlert).where(
@@ -322,8 +327,14 @@ class SignInRequest(BaseModel):
 
 
 @router.post("/api/v1/portal/sign-in-link")
-async def sign_in_link(payload: SignInRequest, db: PatientDB):
+async def sign_in_link(payload: SignInRequest, request: Request, db: PatientDB):
     """Always answers the same way, so it cannot be used to find out who is a patient."""
+    check_origin(request)
+    busy = "Too many sign-in requests. Wait a few minutes and try again."
+    await rate_limit("signin-ip:" + (client_ip(request) or "?"),
+                     limit_setting("WINSLOW_SIGNIN_IP_HOURLY_LIMIT", 20), timedelta(hours=1), busy)
+    await rate_limit("signin-phone:" + payload.phone_e164, limit_setting("WINSLOW_SIGNIN_PHONE_HOURLY_LIMIT", 5),
+                     timedelta(hours=1), busy)
     from delivery import enabled as delivery_enabled, enqueue
     patient = await db.scalar(select(Patient).join(WearableEnrollment, WearableEnrollment.patient_id == Patient.id)
                               .where(Patient.phone_e164 == payload.phone_e164, Patient.clinic_id == clinic_id(),

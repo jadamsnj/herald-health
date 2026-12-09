@@ -1,7 +1,7 @@
 """Idempotent v2.7.4 schema upgrade: plan coverage authors, Cognito refresh vault, and mobile tokens."""
 import asyncio
 from sqlalchemy import text
-from models import ClinicianSession, MobileDeviceToken, SpotObservation, WebhookRetryWindow, DigestSubscription, ClinicianNotification, BPAlert, ClinicAppointment, PatientExternalId, StaffExternalId, PortalMessage, ClinicNote, engine
+from models import ClinicianSession, MobileDeviceToken, SpotObservation, WebhookRetryWindow, DigestSubscription, ClinicianNotification, BPAlert, ClinicAppointment, PatientExternalId, StaffExternalId, PortalMessage, ClinicNote, ClinicProfile, AuditEvent, RateLimitBucket, engine
 
 
 async def upgrade():
@@ -13,7 +13,8 @@ async def upgrade():
         await conn.run_sync(DigestSubscription.__table__.create, checkfirst=True)
         await conn.run_sync(ClinicianNotification.__table__.create, checkfirst=True)
         await conn.run_sync(BPAlert.__table__.create, checkfirst=True)
-        for table in (ClinicAppointment, PatientExternalId, StaffExternalId, PortalMessage, ClinicNote):
+        for table in (ClinicAppointment, PatientExternalId, StaffExternalId, PortalMessage, ClinicNote,
+                      ClinicProfile, AuditEvent, RateLimitBucket):
             await conn.run_sync(table.__table__.create, checkfirst=True)
         await conn.execute(text(
             "ALTER TABLE digest_subscriptions ADD COLUMN IF NOT EXISTS role VARCHAR(24) NOT NULL DEFAULT 'clinician';"

@@ -120,6 +120,7 @@ async def patient_session(request: Request, db: PatientDB):
     patient = await db.get(Patient, session.patient_id)
     if not patient or not patient.is_active or patient.clinic_id != clinic_id():
         raise HTTPException(401, "Patient access is no longer active.")
+    request.state.patient_id = patient.id  # for the access log
     return patient
 
 
@@ -171,9 +172,12 @@ async def consent(payload: Consent, db: PatientDB, patient=Depends(patient_sessi
 @router.get("/api/v1/patient/providers")
 async def providers(db: PatientDB, patient=Depends(patient_session)):
     await enrolled(db, patient)
+    from clinic_admin import allowed_providers
+    allowed = await allowed_providers(db)
     try:
         async with ow_client() as client:
-            return await cloud_choices(client) + await mobile_options(client)
+            options = await cloud_choices(client) + await mobile_options(client)
+            return [o for o in options if allowed is None or o["id"] in allowed]
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
         raise HTTPException(502, "Device choices are temporarily unavailable. Your check-in still works.") from error
 
@@ -208,6 +212,10 @@ class Device(BaseModel):
 async def device_link(payload: Device, db: PatientDB, patient=Depends(patient_session)):
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:clinic, 0))"), {"clinic": patient.clinic_id})
     enrollment = await enrolled(db, patient)
+    from clinic_admin import allowed_providers
+    allowed = await allowed_providers(db)
+    if allowed is not None and payload.provider not in allowed:
+        raise HTTPException(422, "This provider is unavailable for this clinic.")
     try:
         async with ow_client() as client:
             if payload.provider not in {item["id"] for item in await cloud_choices(client)}:

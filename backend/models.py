@@ -451,3 +451,51 @@ class ClinicNote(Base):
     body: Mapped[str] = mapped_column(String(8000))
     shared_with_patient: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ClinicProfile(Base):
+    """One row per clinic network, created by the Herald team. Holds branding and clinic-level settings,
+    never secrets. Each clinic runs its own deployment and database (its own "network")."""
+    __tablename__ = "clinic_profiles"
+    clinic_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(160))
+    short_name: Mapped[str] = mapped_column(String(40))
+    timezone: Mapped[str] = mapped_column(String(64))
+    accent_color: Mapped[str] = mapped_column(String(7), default="#1d4ed8")
+    logo_url: Mapped[Optional[str]] = mapped_column(String(500))
+    support_phone_e164: Mapped[Optional[str]] = mapped_column(String(20))
+    public_url: Mapped[str] = mapped_column(String(255))
+    plan: Mapped[str] = mapped_column(String(40), default="study_monthly_100")
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    bp_alert_config: Mapped[Dict] = mapped_column(JSONB, default=dict)
+    enabled_providers: Mapped[List] = mapped_column(JSONB, default=list)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AuditEvent(Base):
+    """Append-only record of who touched protected health information, for HIPAA access reviews.
+    Stores the route template and ids only, never request bodies or readings."""
+    __tablename__ = "audit_events"
+    __table_args__ = (Index("ix_audit_clinic_at", "clinic_id", "at"), Index("ix_audit_patient_at", "patient_id", "at"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    actor_type: Mapped[str] = mapped_column(String(16))
+    actor_id: Mapped[Optional[str]] = mapped_column(String(64))
+    actor_role: Mapped[Optional[str]] = mapped_column(String(24))
+    method: Mapped[str] = mapped_column(String(8))
+    route: Mapped[str] = mapped_column(String(200))
+    patient_id: Mapped[Optional[str]] = mapped_column(String(64))
+    status_code: Mapped[int] = mapped_column(Integer)
+    client_ip_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    request_id: Mapped[str] = mapped_column(String(36))
+
+
+class RateLimitBucket(Base):
+    """Fixed-window counters shared by every API worker (sign-in texts, assistant questions)."""
+    __tablename__ = "rate_limit_buckets"
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)
