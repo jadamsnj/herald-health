@@ -126,6 +126,10 @@ class SpotObservationTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(200, json=rows)
             self.assertEqual(request.url.path, f"/api/v1/users/{self.remote}/timeseries")
             self.assertEqual(request.url.params["provider"], "withings")
+            if request.url.params.get("types") == "blood_pressure_systolic,blood_pressure_diastolic":
+                # v2.7.4 imports cuff pairs; this fixture account has no blood pressure samples.
+                calls.append(request.url)
+                return httpx.Response(200, json={"data": [], "pagination": {"has_more": False}})
             self.assertEqual(request.url.params.get_list("types"), ["weight"])
             self.assertEqual(request.url.params.get("resolution", "raw"), "raw")
             self.assertEqual(request.url.params.get("source_selection", "all"), "all")
@@ -160,15 +164,18 @@ class SpotObservationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.signed("-wrong-provider", event)).status_code, 502)
             row["source"] = source
             row["unit"] = "lb"
-            self.assertEqual((await self.signed("-unit", event)).status_code, 502)
+            # v2.7.4 accepts lb; the same instant re-reported in another unit conflicts with the stored kg reading.
+            self.assertEqual((await self.signed("-unit", event)).status_code, 409)
             row["unit"] = "kg"
             self.assertEqual((await self.signed("-window", event)).status_code, 200)
             count = len(calls)
             for metric in ["blood_pressure_systolic", "blood_pressure_diastolic"]:
                 fragment = dict(event, type="series." + metric + ".created",
                                 data=dict(event["data"], series_type=metric))
-                self.assertEqual((await self.signed("-" + metric, fragment)).status_code, 200)
+                # No cuff pair upstream yet: Herald asks Svix to retry instead of dropping the event.
+                self.assertEqual((await self.signed("-" + metric, fragment)).status_code, 503)
             self.assertEqual(len((await self.chart(as_of="2026-12-02"))["observations"]), 1)
+            count = len(calls)
             active = False
             response = await self.signed("-after-revocation", event)
             self.assertIn(response.status_code, [200, 409, 410], response.text)

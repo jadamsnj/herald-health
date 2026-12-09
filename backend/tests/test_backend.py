@@ -88,4 +88,7 @@ class BackendRegressionTests(unittest.IsolatedAsyncioTestCase):
         upsert = db.execute.call_args.args[0]
         updates = str(upsert.compile()).split("DO UPDATE SET ", 1)[1]
         self.assertIn("priority_score = excluded.priority_score", updates)
-        self.assertNotIn("call_status", updates)
+        # Rescoring may refresh call_status, but a COMPLETED call must be kept as-is.
+        self.assertIn("call_status = CASE WHEN (daily_triage_scores.call_status = ", updates)
+        self.assertIn("THEN daily_triage_scores.call_status ELSE excluded.call_status END", updates)
+        self.assertEqual(upsert.compile().params["call_status_1"], "COMPLETED")
