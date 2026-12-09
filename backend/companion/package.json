@@ -1,0 +1,21 @@
+{
+  "name": "winslow-companion",
+  "version": "2.7.4",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start",
+    "ios": "expo run:ios",
+    "android": "expo run:android",
+    "test": "node --test flow.test.mjs bleVitalsParser.test.mjs bleSyncService.test.mjs"
+  },
+  "dependencies": {
+    "expo": "~54.0.33",
+    "expo-build-properties": "~1.0.10",
+    "expo-dev-client": "~6.0.12",
+    "open-wearables": "git+https://github.com/the-momentum/open-wearables-react-native-sdk.git#339bd95f708fa3ef3682a98e70c106a0f82ec184",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "react-native-ble-plx": "^3.5.0"
+  }
+}

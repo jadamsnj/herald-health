@@ -1,0 +1,361 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Herald Health morning pipeline scheduler; existing HTTPS app and secret required. No patient data in schedule input.",
+  "Parameters": {
+    "AppOrigin": {
+      "Type": "String",
+      "AllowedPattern": "https://[^/]+",
+      "Description": "Public HTTPS Herald Health origin; not the owner-only Codex preview"
+    },
+    "JobSecretArn": {
+      "Type": "String",
+      "Description": "Secrets Manager ARN containing the raw WINSLOW_JOB_TOKEN"
+    },
+    "ScheduleState": {
+      "Type": "String",
+      "Default": "DISABLED",
+      "AllowedValues": [
+        "DISABLED",
+        "ENABLED"
+      ]
+    }
+  },
+  "Resources": {
+    "DeadLetters": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "SqsManagedSseEnabled": true,
+        "MessageRetentionPeriod": 1209600
+      }
+    },
+    "LambdaRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ReadWinslowJobSecret",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": {
+                    "Ref": "JobSecretArn"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogGroup",
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/*"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "sqs:SendMessage",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "DeadLetters",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Forwarder": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "Runtime": "python3.12",
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "LambdaRole",
+            "Arn"
+          ]
+        },
+        "Timeout": 300,
+        "Environment": {
+          "Variables": {
+            "WINSLOW_APP_ORIGIN": {
+              "Ref": "AppOrigin"
+            },
+            "JOB_SECRET_ARN": {
+              "Ref": "JobSecretArn"
+            }
+          }
+        },
+        "Code": {
+          "ZipFile": "\"\"\"EventBridge invokes this Lambda; it calls the application's protected job endpoints.\nWINSLOW_APP_ORIGIN: HTTPS origin; JOB_SECRET_ARN: Secrets Manager secret with raw job token.\n\"\"\"\nimport json\nimport os\nimport urllib.error\nimport urllib.request\n\nimport boto3\n\n\ndef handler(event, context):\n    origin = os.environ[\"WINSLOW_APP_ORIGIN\"].rstrip(\"/\")\n    if not origin.startswith(\"https://\"):\n        raise ValueError(\"The application origin must use HTTPS\")\n    token = boto3.client(\"secretsmanager\").get_secret_value(SecretId=os.environ[\"JOB_SECRET_ARN\"])[\"SecretString\"]\n    phase = event.get(\"phase\", \"prepare\")\n    if phase not in {\"prepare\", \"digest\", \"catchup\", \"dispatch\"}:\n        raise ValueError(\"Unknown pipeline phase\")\n    routes = [(\"/api/v1/jobs/run-daily-pipeline\", {\"phase\": phase})] if phase != \"dispatch\" else []\n    routes.append((\"/api/v1/jobs/dispatch-deliveries\", {}))\n    for path, payload in routes:\n        request = urllib.request.Request(origin + path, data=json.dumps(payload).encode(), method=\"POST\",\n            headers={\"Authorization\": \"Bearer \" + token, \"Content-Type\": \"application/json\"})\n        try:\n            with urllib.request.urlopen(request, timeout=120) as response:\n                response.read()\n        except urllib.error.HTTPError as error:\n            # Never include a response containing patient identifiers in Lambda logs.\n            raise RuntimeError(f\"Herald Health job returned HTTP {error.code}; inspect the operations workspace.\") from None\n    return {\"status\": \"completed\", \"phase\": phase}\n"
+        }
+      }
+    },
+    "ScheduleRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "scheduler.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "InvokeWinslow",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "lambda:InvokeFunction",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Forwarder",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "sqs:SendMessage",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "DeadLetters",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "PrepareSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "State": {
+          "Ref": "ScheduleState"
+        },
+        "ScheduleExpression": "cron(30 6 * * ? *)",
+        "ScheduleExpressionTimezone": "America/New_York",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "Forwarder",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "ScheduleRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"phase\": \"prepare\"}",
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 3600,
+            "MaximumRetryAttempts": 3
+          },
+          "DeadLetterConfig": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "DeadLetters",
+                "Arn"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "DigestSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "State": {
+          "Ref": "ScheduleState"
+        },
+        "ScheduleExpression": "cron(0 7 * * ? *)",
+        "ScheduleExpressionTimezone": "America/New_York",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "Forwarder",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "ScheduleRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"phase\": \"digest\"}",
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 3600,
+            "MaximumRetryAttempts": 3
+          },
+          "DeadLetterConfig": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "DeadLetters",
+                "Arn"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "CatchupSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "State": {
+          "Ref": "ScheduleState"
+        },
+        "ScheduleExpression": "cron(30 8 * * ? *)",
+        "ScheduleExpressionTimezone": "America/New_York",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "Forwarder",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "ScheduleRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"phase\": \"catchup\"}",
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 3600,
+            "MaximumRetryAttempts": 3
+          },
+          "DeadLetterConfig": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "DeadLetters",
+                "Arn"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "DispatchSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "State": {
+          "Ref": "ScheduleState"
+        },
+        "ScheduleExpression": "rate(5 minutes)",
+        "ScheduleExpressionTimezone": "America/New_York",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "Forwarder",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "ScheduleRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"phase\": \"dispatch\"}",
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 3600,
+            "MaximumRetryAttempts": 3
+          },
+          "DeadLetterConfig": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "DeadLetters",
+                "Arn"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "LambdaAsyncConfig": {
+      "Type": "AWS::Lambda::EventInvokeConfig",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "Forwarder"
+        },
+        "Qualifier": "$LATEST",
+        "MaximumRetryAttempts": 2,
+        "MaximumEventAgeInSeconds": 3600,
+        "DestinationConfig": {
+          "OnFailure": {
+            "Destination": {
+              "Fn::GetAtt": [
+                "DeadLetters",
+                "Arn"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "DeadLetterQueue": {
+      "Value": {
+        "Ref": "DeadLetters"
+      }
+    },
+    "Forwarder": {
+      "Value": {
+        "Ref": "Forwarder"
+      }
+    }
+  }
+}

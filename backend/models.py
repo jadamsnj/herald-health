@@ -1,0 +1,330 @@
+import os
+from datetime import date, datetime, timezone
+from typing import AsyncGenerator, Dict, List, Optional
+
+from dotenv import load_dotenv
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+load_dotenv()
+
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql+asyncpg://winslow_app:StrongPassword@localhost:5433/winslow_v2_demo",
+)
+
+engine = create_async_engine(DATABASE_URL, pool_size=10, max_overflow=20, pool_recycle=1800)
+SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    async with SessionLocal() as session:
+        async with session.begin():
+            yield session
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Patient(Base):
+    __tablename__ = "patients"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    full_name: Mapped[str] = mapped_column(String(160))
+    age: Mapped[int] = mapped_column(Integer)
+    phone_e164: Mapped[str] = mapped_column(String(24))
+    assigned_clinician_id: Mapped[str] = mapped_column(String(64), index=True)
+    tags: Mapped[List[str]] = mapped_column(JSONB, default=list)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class DailySummary(Base):
+    __tablename__ = "daily_summaries"
+    __table_args__ = (
+        UniqueConstraint("patient_id", "summary_date", name="uq_patient_summary_date"),
+        Index("ix_summaries_patient_date", "patient_id", "summary_date"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    summary_date: Mapped[date] = mapped_column(Date, index=True)
+
+    provider: Mapped[str] = mapped_column(String(40))
+    device_id: Mapped[Optional[str]] = mapped_column(String(80))
+    fda_cleared_device: Mapped[bool] = mapped_column(Boolean, default=False)
+    wear_time_hours: Mapped[float] = mapped_column(Float, default=0.0)
+    last_sync_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    rhr_bpm: Mapped[Optional[float]] = mapped_column(Float)
+    hrv_rmssd_ms: Mapped[Optional[float]] = mapped_column(Float)
+    resp_rate_brpm: Mapped[Optional[float]] = mapped_column(Float)
+    spo2_mean_pct: Mapped[Optional[float]] = mapped_column(Float)
+    spo2_min_pct: Mapped[Optional[float]] = mapped_column(Float)
+    skin_temp_delta_c: Mapped[Optional[float]] = mapped_column(Float)
+
+    total_sleep_minutes: Mapped[Optional[int]] = mapped_column(Integer)
+    sleep_efficiency_pct: Mapped[Optional[float]] = mapped_column(Float)
+    steps: Mapped[Optional[int]] = mapped_column(Integer)
+    active_strain_score: Mapped[Optional[float]] = mapped_column(Float)
+    high_exertion_prev_day: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class DailyTriageScore(Base):
+    __tablename__ = "daily_triage_scores"
+    __table_args__ = (
+        UniqueConstraint("patient_id", "summary_date", name="uq_patient_triage_date"),
+        Index("ix_triage_clinic_date_score", "clinic_id", "summary_date", "priority_score"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    summary_date: Mapped[date] = mapped_column(Date)
+
+    priority_score: Mapped[int] = mapped_column(Integer)
+    tier: Mapped[str] = mapped_column(String(24))
+    streak_days: Mapped[int] = mapped_column(Integer, default=0)
+    headline_summary: Mapped[str] = mapped_column(String(300))
+    triggered_reasons: Mapped[List[str]] = mapped_column(JSONB, default=list)
+    metric_z_scores: Mapped[Dict[str, float]] = mapped_column(JSONB, default=dict)
+    call_status: Mapped[str] = mapped_column(String(32), default="PENDING_OUTREACH")
+    cached_ai_summaries: Mapped[Dict[str, str | Dict[str, str]]] = mapped_column(JSONB, default=dict)
+    computed_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class PatientDailyCheckIn(Base):
+    __tablename__ = "patient_daily_checkins"
+    __table_args__ = (
+        UniqueConstraint("patient_id", "log_date", name="uq_patient_checkin_date"),
+        Index("ix_checkins_patient_date", "patient_id", "log_date"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    log_date: Mapped[date] = mapped_column(Date, index=True)
+
+    energy_rating: Mapped[Optional[int]] = mapped_column(Integer)
+    soreness_rating: Mapped[Optional[int]] = mapped_column(Integer)
+    stress_rating: Mapped[Optional[int]] = mapped_column(Integer)
+    lifestyle_tags: Mapped[List[str]] = mapped_column(JSONB, default=list)
+    symptoms: Mapped[List[str]] = mapped_column(JSONB, default=list)
+    free_text_note: Mapped[Optional[str]] = mapped_column(String(500))
+    logged_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class ClinicalCallLog(Base):
+    __tablename__ = "clinical_call_logs"
+    __table_args__ = (
+        Index("ix_calls_patient_timestamp", "patient_id", "called_at_utc"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    clinician_id: Mapped[str] = mapped_column(String(64))
+    duration_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    clinical_notes: Mapped[Optional[str]] = mapped_column(String(1000))
+    called_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class OutreachAttempt(Base):
+    __tablename__ = "outreach_attempts"
+    __table_args__ = (Index("ix_attempt_patient_report_time", "patient_id", "summary_date", "attempted_at_utc"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    clinician_id: Mapped[str] = mapped_column(String(64))
+    summary_date: Mapped[date] = mapped_column(Date)
+    outcome: Mapped[str] = mapped_column(String(24))
+    next_step: Mapped[str] = mapped_column(String(500))
+    attempted_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class ClinicianPreference(Base):
+    __tablename__ = "clinician_preferences"
+
+    clinician_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    preferred_summary_style: Mapped[str] = mapped_column(String(24), default="soap")
+    export_columns: Mapped[List[str]] = mapped_column(
+        JSONB,
+        default=lambda: [
+            "patient_id", "full_name", "age", "tier", "priority_score",
+            "streak_days", "rhr_bpm", "hrv_rmssd_ms", "resp_rate_brpm",
+            "spo2_mean_pct", "symptoms", "lifestyle_tags",
+            "transmitted_days_30d", "interactive_minutes_month", "call_status",
+        ],
+    )
+    saved_filters: Mapped[Dict[str, dict]] = mapped_column(JSONB, default=dict)
+
+class WearableReceipt(Base):
+    __tablename__ = "wearable_receipts"
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    body_hash: Mapped[str] = mapped_column(String(64))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class PatientInvitation(Base):
+    __tablename__ = "patient_invitations"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class PatientSession(Base):
+    __tablename__ = "patient_sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class WearableEnrollment(Base):
+    __tablename__ = "wearable_enrollments"
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    user_id: Mapped[Optional[str]] = mapped_column(String(36), unique=True)
+    consent_text: Mapped[str] = mapped_column(String)
+    consent_version: Mapped[str] = mapped_column(String(80))
+    consented_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class PipelineRun(Base):
+    __tablename__ = "pipeline_runs"
+    id: Mapped[str] = mapped_column(String(160), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    target_date: Mapped[date] = mapped_column(Date)
+    phase: Mapped[str] = mapped_column(String(24))
+    result: Mapped[dict] = mapped_column(JSONB, default=dict)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DeliveryOutbox(Base):
+    __tablename__ = "delivery_outbox"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(12))
+    encrypted_payload: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String(24), default="PENDING", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    provider_id: Mapped[Optional[str]] = mapped_column(String(255))
+    error_code: Mapped[Optional[str]] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class DeviceConnection(Base):
+    __tablename__ = "device_connections"
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), primary_key=True)
+    status: Mapped[str] = mapped_column(String(20))
+    checked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    latest_day: Mapped[Optional[date]] = mapped_column(Date)
+    provider_last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class SourceReading(Base):
+    """One daily observation per source and physical device when an identifier is known."""
+    __tablename__ = "source_readings"
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), primary_key=True)
+    summary_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), primary_key=True)
+    device_key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    measured: Mapped[dict] = mapped_column(JSONB)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class WearableHistoryRequest(Base):
+    __tablename__ = "wearable_history_requests"
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), primary_key=True)
+    through_day: Mapped[date] = mapped_column(Date, primary_key=True)
+    status: Mapped[str] = mapped_column(String(16))
+    imported_days: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class RoundsSourcePreference(Base):
+    __tablename__ = "rounds_source_preferences"
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), primary_key=True)
+    from_day: Mapped[date] = mapped_column(Date, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40))
+
+
+class MobilePairing(Base):
+    __tablename__ = "mobile_pairings"
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MonitoringPlanRevision(Base):
+    __tablename__ = "monitoring_plan_revisions"
+
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    owner_id: Mapped[str] = mapped_column(String(64))
+    owner_name: Mapped[str] = mapped_column(String)
+    cadence: Mapped[str] = mapped_column(String(16))
+    metrics: Mapped[List[str]] = mapped_column(JSONB)
+    effective_date: Mapped[date] = mapped_column(Date)
+    author_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)
+    author_name: Mapped[Optional[str]] = mapped_column(String(160), default=None)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class SpotObservation(Base):
+    """One immutable source event, separate from daily triage inputs."""
+    __tablename__ = "spot_observations"
+    __table_args__ = (Index("ix_spot_patient_time", "clinic_id", "patient_id", "measured_at", "id"),)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    origin: Mapped[str] = mapped_column(String(20))
+    observation: Mapped[dict] = mapped_column(JSONB)
+
+
+
+class ClinicianSession(Base):
+    __tablename__ = "clinician_sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinician_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_name: Mapped[str] = mapped_column(String(160))
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    role: Mapped[str] = mapped_column(String(24), default="clinician")
+    encrypted_refresh_token: Mapped[Optional[str]] = mapped_column(String)
+    access_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    shift_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class MobileDeviceToken(Base):
+    __tablename__ = "mobile_device_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(40))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

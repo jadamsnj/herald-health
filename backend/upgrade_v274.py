@@ -1,0 +1,23 @@
+"""Idempotent v2.7.4 schema upgrade: plan coverage authors, Cognito refresh vault, and mobile tokens."""
+import asyncio
+from sqlalchemy import text
+from models import ClinicianSession, MobileDeviceToken, SpotObservation, engine
+
+
+async def upgrade():
+    async with engine.begin() as conn:
+        await conn.run_sync(SpotObservation.__table__.create, checkfirst=True)
+        await conn.run_sync(ClinicianSession.__table__.create, checkfirst=True)
+        await conn.run_sync(MobileDeviceToken.__table__.create, checkfirst=True)
+        await conn.execute(text(
+            "ALTER TABLE monitoring_plan_revisions ADD COLUMN IF NOT EXISTS author_id VARCHAR(64);"
+        ))
+        await conn.execute(text(
+            "ALTER TABLE monitoring_plan_revisions ADD COLUMN IF NOT EXISTS author_name VARCHAR(160);"
+        ))
+    await engine.dispose()
+    print("Herald Health v2.7.4 schema upgrade complete.")
+
+
+if __name__ == "__main__":
+    asyncio.run(upgrade())

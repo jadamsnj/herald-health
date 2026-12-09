@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#102b2a">
+  <title>Herald Health · Clinical workspace</title>
+  <link rel="stylesheet" href="/assets/styles.css?v=23">
+  <link rel="stylesheet" href="/assets/practice.css?v=273">
+  <script type="module" src="/assets/app.js?v=273"></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+  <div class="practice-shell">
+    <header class="masthead">
+      <div class="mast-inner">
+        <a href="#digest" class="wordmark" aria-label="Herald Health home"><span class="monogram" data-icon="wave"></span>Herald Health</a>
+        <span class="practice-name" id="clinic-name">Clinical workspace</span>
+        <div class="mast-tools">
+          <span id="demo-label" class="demo-label" hidden><span></span>Demo clinic</span>
+          <button class="mast-profile" data-action="preferences" title="Preferences" aria-label="Preferences"><span class="initials" id="clinician-initial">P</span><strong id="clinician-name">Clinician</strong><span data-icon="chevron-down"></span></button>
+        </div>
+      </div>
+      <div class="nav-band"><div class="nav-inner">
+        <button aria-label="Menu" class="compact-menu" data-action="mobile-menu"><span data-icon="menu"></span><span id="mobile-view-name">Morning rounds</span><span data-icon="chevron-down"></span></button>
+        <nav class="workspace-nav" aria-label="Workspace">
+          <a href="#digest" data-view="digest"><span data-icon="rounds"></span>Morning rounds</a>
+          <a href="#patients" data-view="patients"><span data-icon="users"></span>Patients</a>
+          <a href="#cohort" data-view="cohort"><span data-icon="search"></span>Cohort explorer</a>
+          <a href="#rpm" data-view="rpm"><span data-icon="activity"></span>RPM tracker</a>
+          <a href="#impact" data-view="impact"><span data-icon="performance"></span>Practice impact</a>
+          <a href="#agent" data-view="agent"><span data-icon="sparkle"></span>Clinical assistant</a>
+        </nav>
+        <div class="nav-utility"><a class="source-link" href="/operations">Connections</a><a id="source-link" class="source-link" hidden target="_blank" rel="noopener">Source &amp; setup <span data-icon="external"></span></a>
+          <button class="icon-button refresh" type="button" data-action="refresh" aria-label="Refresh data" title="Refresh data"><span data-icon="refresh"></span></button></div>
+      </div></div>
+    </header>
+    <div class="shell-main">
+      <main id="content" tabindex="-1">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow" id="page-kicker">Practice workspace</div>
+            <h1 id="page-heading">Morning rounds</h1>
+            <p id="page-description">Review overnight signals and prioritize patient outreach.</p>
+          </div>
+          <div class="page-actions">
+            <label class="button date-control">
+              <span data-icon="calendar"></span><span id="date-label">Report date</span><span class="date-chevron" data-icon="chevron-down"></span>
+              <input type="date" id="report-date" aria-label="Report date" required>
+            </label>
+            <button class="button action" type="button" data-action="handoff"><span data-icon="rounds"></span>Shift handoff</button>
+            <button class="button" type="button" data-action="export"><span data-icon="download"></span>Export</button>
+          </div>
+        </div>
+        <div id="view" aria-busy="true">
+          <div class="panel notice"><span class="spinner"></span> Loading the workspace…</div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-header">
+      <div><p class="eyebrow" id="dialog-kicker"></p><h2 id="dialog-title"></h2></div>
+      <button class="icon-button" type="button" data-action="close-dialog" aria-label="Close"><span data-icon="close"></span></button>
+    </div>
+    <div id="dialog-body"></div>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

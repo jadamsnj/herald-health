@@ -1,0 +1,98 @@
+{
+  "expo": {
+    "name": "Herald Health Companion",
+    "slug": "herald-health-companion",
+    "version": "2.7.4",
+    "orientation": "portrait",
+    "scheme": [
+      "herald",
+      "winslow"
+    ],
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.heraldhealth.companion",
+      "buildNumber": "1",
+      "entitlements": {
+        "com.apple.developer.healthkit": true,
+        "com.apple.developer.healthkit.access": [],
+        "com.apple.developer.healthkit.background-delivery": true
+      },
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSHealthShareUsageDescription": "Herald Health reads your sleep, heart rate, HRV, blood oxygen, respiratory rate, blood pressure, and weight to share daily recovery summaries with your care team.",
+        "NSHealthUpdateUsageDescription": "Herald Health only reads authorized health measurements and does not modify your Apple Health records.",
+        "NSBluetoothAlwaysUsageDescription": "Herald Health uses Bluetooth Low Energy to sync your paired blood pressure cuff and Winslow recovery band.",
+        "UIBackgroundModes": [
+          "fetch",
+          "processing",
+          "bluetooth-central"
+        ],
+        "BGTaskSchedulerPermittedIdentifiers": [
+          "com.openwearables.healthsdk.task.refresh",
+          "com.openwearables.healthsdk.task.process"
+        ]
+      }
+    },
+    "android": {
+      "package": "com.heraldhealth.companion",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+        "android.permission.health.READ_HEART_RATE",
+        "android.permission.health.READ_RESTING_HEART_RATE",
+        "android.permission.health.READ_HEART_RATE_VARIABILITY",
+        "android.permission.health.READ_SLEEP",
+        "android.permission.health.READ_OXYGEN_SATURATION",
+        "android.permission.health.READ_RESPIRATORY_RATE",
+        "android.permission.health.READ_SKIN_TEMPERATURE",
+        "android.permission.health.READ_BLOOD_PRESSURE",
+        "android.permission.health.READ_WEIGHT",
+        "android.permission.health.READ_STEPS",
+        "android.permission.health.READ_EXERCISE",
+        "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND",
+        "android.permission.health.READ_HEALTH_DATA_HISTORY"
+      ]
+    },
+    "plugins": [
+      [
+        "open-wearables",
+        {
+          "healthShareUsage": "Herald Health reads your sleep, heart rate, HRV, blood oxygen, respiratory rate, blood pressure, and weight to share daily summaries with your clinic."
+        }
+      ],
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": true,
+          "neverForLocation": true,
+          "modes": [
+            "central"
+          ],
+          "bluetoothAlwaysPermission": "Herald Health uses Bluetooth Low Energy to sync your paired blood pressure cuff and Winslow recovery band."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "16.4"
+          },
+          "android": {
+            "minSdkVersion": 29,
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36
+          }
+        }
+      ],
+      "./withLocalMaven"
+    ]
+  }
+}

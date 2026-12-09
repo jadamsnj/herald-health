@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+private/
+.env.*
+!.env.example
+companion/node_modules/
+companion/.expo/
+companion/ios/
+companion/android/
+companion/dist/
