@@ -41,3 +41,16 @@ jobs:
         with:
           node-version: "22"
       - run: node --test flow.test.mjs bleVitalsParser.test.mjs bleSyncService.test.mjs
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web-v3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npx next build

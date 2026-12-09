@@ -1,0 +1,137 @@
+// Client for the v1 workflow APIs: notifications, BP alerts, schedule + prep brief, inbox, notes,
+// digest settings and the patient portal. Same-origin requests through the Next.js rewrite.
+
+export class HeraldError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function call<T>(path: string, init?: { method?: string; body?: unknown; form?: FormData }): Promise<T> {
+  const method = init?.method || (init?.body !== undefined || init?.form ? "POST" : "GET");
+  const res = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: init?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: init?.form ?? (init?.body !== undefined ? JSON.stringify(init.body) : undefined),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok || payload === null) {
+    const detail = typeof payload?.detail === "string" ? payload.detail
+      : res.status >= 500 || payload === null ? "Herald Health is temporarily unavailable. Try again."
+      : `Request failed (HTTP ${res.status}).`;
+    throw new HeraldError(res.status, detail);
+  }
+  return payload as T;
+}
+
+// ---------- notifications ----------
+export interface ClinicianNotice {
+  id: string; kind: string; title: string; body: string; link: string; created_at: string; read_at: string | null;
+}
+export const getNotifications = () => call<{ unread: number; notifications: ClinicianNotice[] }>("/api/v1/doctor/me/notifications");
+export const markNotificationRead = (id: string) => call(`/api/v1/doctor/me/notifications/${encodeURIComponent(id)}/read`, { body: {} });
+
+// ---------- digest settings ----------
+export type Channel = "web" | "email" | "sms";
+export type StaffRole = "clinician" | "care_coordinator" | "on_call";
+export interface DigestSettings {
+  channels: Channel[]; email: string | null; phone_e164: string | null;
+  sms_only_when_action_required: boolean; role: StaffRole;
+}
+export const getDigestSettings = () => call<DigestSettings>("/api/v1/doctor/me/digest-settings");
+export const saveDigestSettings = (s: DigestSettings) => call<DigestSettings>("/api/v1/doctor/me/digest-settings", { method: "PUT", body: s });
+
+// ---------- BP alerts ----------
+export interface BPAlert {
+  id: string; patient_id: string; patient_name: string; kind: "urgent" | "trend"; status: string;
+  opened_at: string; last_notified_on: string | null;
+  details: {
+    systolic?: number; diastolic?: number; measured_at?: string; reasons?: string[];
+    mean_systolic?: number; mean_diastolic?: number; days_with_readings?: number;
+    systolic_slope_per_day?: number; first_day?: string; last_day?: string;
+  };
+}
+export const getAlerts = (status: "open" | "resolved" = "open") => call<{ alerts: BPAlert[] }>(`/api/v1/doctor/alerts?status=${status}`);
+export const resolveAlert = (id: string) => call<{ status: string }>(`/api/v1/doctor/alerts/${encodeURIComponent(id)}/resolve`, { body: {} });
+
+// ---------- schedule + prep brief ----------
+export interface PrepBrief {
+  patient: { patient_id: string; full_name: string; age: number };
+  blood_pressure: {
+    readings_14d: number; days_with_readings_14d: number;
+    average_14d: { systolic: number; diastolic: number } | null;
+    latest: { systolic: number; diastolic: number; measured_at: string; source: string | null } | null;
+  };
+  weight: { latest: { weight: number; unit: string; measured_at: string } | null };
+  wearable: { synced_days_21d: number; sources: { provider: string; status: string; latest_day: string | null }[] };
+  triage: { tier: string; summary_date: string; headline: string; priority_score: number } | null;
+  open_alerts: { id: string; kind: string; opened_at: string }[];
+  latest_checkin: { date: string; symptoms: string[]; note: string | null } | null;
+  talking_points: string[];
+  disclaimer: string;
+}
+export interface ScheduledVisit {
+  appointment_id: string; scheduled_start: string; duration_minutes: number; visit_type: string; status: string;
+  room_label: string | null; clinician_id: string; clinician_name: string; source: string; prep: PrepBrief;
+}
+export const getScheduleDay = (visitDate: string) =>
+  call<{ visit_date: string; visits: ScheduledVisit[] }>(`/api/v1/doctor/schedule/day?visit_date=${visitDate}`);
+export const importScheduleCsv = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return call<{ scheduled: number; results: { status: string; row?: number; patient_ref?: string; detail?: string }[] }>(
+    "/api/v1/doctor/schedule/import-csv", { form });
+};
+export const linkPatientId = (patientId: string, system: string, value: string) =>
+  call(`/api/v1/doctor/patients/${encodeURIComponent(patientId)}/external-ids`, { method: "PUT", body: { system, value } });
+
+// ---------- inbox, messages, notes ----------
+export interface PortalMessage {
+  id: string; author_type: "patient" | "staff"; author_name: string; body: string; created_at: string;
+  read_by_patient_at: string | null; read_by_staff_at: string | null;
+}
+export interface InboxThread { patient_id: string; patient_name: string; last_message_at: string; unread: number }
+export interface ClinicNote { id: string; title: string; body: string; author_name: string; created_at: string; shared_with_patient?: boolean }
+export const getInbox = () => call<{ threads: InboxThread[] }>("/api/v1/doctor/inbox");
+export const getStaffThread = (pid: string) => call<{ messages: PortalMessage[] }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/messages`);
+export const sendStaffMessage = (pid: string, body: string, aiDrafted: boolean) =>
+  call<PortalMessage>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/messages`, { body: { body, ai_drafted: aiDrafted } });
+export const draftReply = (pid: string) =>
+  call<{ draft: string; source: string; note: string }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/messages/draft`, { body: {} });
+export const getStaffNotes = (pid: string) => call<{ notes: ClinicNote[] }>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/notes`);
+export const addStaffNote = (pid: string, note: { title: string; body: string; shared_with_patient: boolean }) =>
+  call<ClinicNote>(`/api/v1/doctor/patients/${encodeURIComponent(pid)}/notes`, { body: note });
+
+// ---------- patient portal ----------
+export interface MyData {
+  days: number; through: string;
+  summary: { bp_average_14d: { systolic: number; diastolic: number; readings: number } | null; resting_hr_average_21d: number | null };
+  blood_pressure: { measured_at: string; systolic: number; diastolic: number; source: string | null }[];
+  weight: { measured_at: string; weight: number; unit: string }[];
+  recovery: { date: string; resting_hr_bpm: number | null; hrv_ms: number | null; sleep_minutes: number | null; spo2_pct: number | null; source: string }[];
+}
+export const getMyData = (days = 30) => call<MyData>(`/api/v1/patient/my-data?days=${days}`);
+export const getMyMessages = () => call<{ messages: PortalMessage[]; notice: string }>("/api/v1/patient/messages");
+export const sendMyMessage = (body: string) => call<PortalMessage>("/api/v1/patient/messages", { body: { body } });
+export const getMyNotes = () => call<{ notes: ClinicNote[] }>("/api/v1/patient/notes");
+export const askAssistant = (question: string) =>
+  call<{ answer: string; source: string; disclaimer: string }>("/api/v1/patient/assistant", { body: { question } });
+export const requestSignInLink = (phone: string) => call<{ status: string }>("/api/v1/portal/sign-in-link", { body: { phone_e164: phone } });
+
+// ---------- formatting ----------
+export function fmtTime(iso: string) {
+  return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+export function fmtDateTime(iso: string) {
+  return new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+export function fmtDay(iso: string) {
+  return new Date(iso.length === 10 ? iso + "T12:00:00" : iso).toLocaleDateString([], { month: "short", day: "numeric" });
+}
+export function todayIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}

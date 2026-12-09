@@ -131,7 +131,7 @@ def assess_trend(daily: dict[date, tuple[float, float]], end: date, cfg: AlertCo
              "half_delta_systolic": round(mean(late) - mean(early), 1) if early and late else None}
     reasons = []
     if stats["mean_systolic"] >= cfg.elevated_mean_systolic or stats["mean_diastolic"] >= cfg.elevated_mean_diastolic:
-        reasons.append(f"{cfg.trend_window_days}-day home average {stats['mean_systolic']:g}/{stats['mean_diastolic']:g} mmHg "
+        reasons.append(f"{cfg.trend_window_days}-day home average {stats['mean_systolic']:.0f}/{stats['mean_diastolic']:.0f} mmHg "
                        f"is at or above {cfg.elevated_mean_systolic:g}/{cfg.elevated_mean_diastolic:g}.")
     if (stats["systolic_slope_per_day"] >= cfg.rising_slope_mmhg_per_day and stats["half_delta_systolic"] is not None
             and stats["half_delta_systolic"] >= cfg.rising_half_delta_mmhg):
