@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {pairPhone, startSharing, disconnect} from './flow.mjs';
+import {HEALTH_TYPES, pairPhone, startSharing, disconnect} from './flow.mjs';
 
 const origin = 'https://ow.example', clinic = 'https://clinic.example', code = 'ABCD'.repeat(6);
 const userId = '85f40b53-a65a-401b-82b7-b751dbe903c4';
@@ -34,7 +34,8 @@ test('pairs through a fixed clinic origin, asks for permission separately, and r
   await pairPhone(input);
   assert.deepEqual(calls,[['signIn','test-a','test-r',null],['select','google']]);
   assert.match(await startSharing(sdk,'android'), /available permissions/);
-  assert.deepEqual(calls.slice(-2),[['permissions','heartRate','sleep'],['start',21]]);
+  assert.deepEqual(calls.slice(-2),[['permissions',...HEALTH_TYPES],['start',21]]);
+  assert.ok(HEALTH_TYPES.includes('bloodPressureSystolic') && HEALTH_TYPES.includes('bodyMass'));
   await pairPhone(input);
   assert.equal(calls.filter(([k])=>k==='signIn').length,1);
   assert.deepEqual(calls.at(-2),['renew']);

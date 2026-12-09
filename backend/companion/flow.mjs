@@ -33,9 +33,15 @@ export async function pairPhone({sdk, platform, code, clinic, origin, request = 
   if (platform === 'android' && !sdk.setProvider('google')) throw Error('Select Health Connect in Android settings and try again.');
 }
 
+// Blood pressure and weight come first for the primary-care follow-up pathway; recovery metrics feed the 21-day baseline.
+export const HEALTH_TYPES = [
+  'bloodPressureSystolic', 'bloodPressureDiastolic', 'bloodPressure', 'bodyMass',
+  'restingHeartRate', 'heartRateVariabilitySDNN', 'heartRate', 'oxygenSaturation', 'respiratoryRate', 'sleep',
+];
+
 export async function startSharing(sdk, platform) {
   if (platform === 'android' && !sdk.setProvider('google')) throw Error('Health Connect is unavailable.');
-  const granted = await sdk.requestAuthorization(['heartRate', 'sleep']);
+  const granted = await sdk.requestAuthorization(HEALTH_TYPES);
   if (!granted && platform === 'ios') throw Error('Open Apple Health permissions and try again.');
   if (!await sdk.startBackgroundSync(21)) throw Error('Sync could not start. Check health permissions and try again.');
   return granted ? 'Sync requested. Your clinic will show the date of the first reading it receives.'
