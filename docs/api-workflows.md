@@ -1,6 +1,6 @@
 # Herald Health API workflows
 
-Status as of 2026-12-09. Everything below runs end to end through HTTP in the test suite
+Status as of 2026-12-09 (workflows 14-18 added on branch claude/project-thread-8izta3). Everything below runs end to end through HTTP in the test suite
 (`backend/tests/test_e2e_*.py`) against a disposable PostgreSQL 16 database, on synthetic data only.
 
 ## Workflows
@@ -20,6 +20,11 @@ Status as of 2026-12-09. Everything below runs end to end through HTTP in the te
 | 11 | Apple Watch | Companion pairing, Open Wearables backfill of watch RHR, HRV and sleep, Apple Health BP pairing, alerts, worklist, prep, portal | `test_e2e_apple_watch` |
 | 12 | Clinic network setup | `provision_clinic.py`, `/clinic/branding`, `/admin/clinic` (branding, devices offered, BP thresholds) | `test_clinic_admin_hipaa` |
 | 13 | HIPAA safeguards | access log (`/admin/audit`), rate limits, BAA gate on Bedrock, `/admin/security-posture`, `python hipaa.py` | `test_clinic_admin_hipaa` |
+| 14 | Browser push | `/doctor/me/push`, `/push/subscriptions`, `/push/unsubscribe`, `/push/test`; dispatcher runs with the outbox every 30 s | `test_e2e_push_and_calendars` |
+| 15 | Google / Outlook calendars | `/doctor/me/calendar-feeds` (add, read now, remove); synced by `/jobs/sync-schedule` and the 06:30 run | `test_e2e_push_and_calendars` |
+| 16 | Patient roster and chart | `/doctor/patients/roster`, `/doctor/patients/{id}/chart`, `/patient-view`, `/tags`, `/doctor/tags` | `test_e2e_care_management` |
+| 17 | Care tasks, note templates, time log | `/doctor/tasks`, `/doctor/note-templates`, `/doctor/patients/{id}/time-log`; morning task reminder in the digest run | `test_e2e_care_management` |
+| 18 | Signals (clinic alert rules) | `/doctor/alert-rules`, `/admin/alert-rules`, `/doctor/rule-alerts`; evaluated in the 06:30 prepare run | `test_e2e_care_management` |
 
 ## Web app (web-v3)
 
@@ -31,7 +36,11 @@ Status as of 2026-12-09. Everything below runs end to end through HTTP in the te
 | Settings | `/settings` | Role (clinician, care coordinator, on call) and channels (app, email, text) |
 | Admin | `/admin` | Clinic branding, devices offered, BP thresholds, access log, security readiness |
 | Bell | every page | Notifications, polled each minute, links to alerts or inbox |
-| Patient portal | `/portal` | Readings, BP chart, messages, notes shared by the clinic, data assistant, SMS sign-in |
+| Patient portal | `/portal` | "This week" home (one number, goal, next step, days done), readings, BP chart, messages, notes, data assistant, SMS sign-in |
+| Patients | `/patients` | Roster ranked by next step; 7-day BP vs goal, trend, follow-ups, adherence, RHR vs baseline, weight, steps; tags; column picker |
+| Patient chart | `/patient?id=` | Ranked-metric header, period comparison, alert history, notes with templates, tasks, check-ins, time log, visits, view as patient |
+| Signals | `/signals` | Open rule alerts and the clinic's rules, with a starter library |
+| Tasks | `/tasks` | Mine or whole team, open or done, overdue flags |
 
 The clinic name and colour come from the clinic's profile (`/api/v1/clinic/branding`); `NEXT_PUBLIC_CLINIC_NAME` is only a build-time fallback. For a local demo: run `python upgrade_v274.py`, then `python seed_v1_demo.py` against a demo database, start the API on 8002 with `WINSLOW_AUTH_MODE=demo`, and run `npm run build && npm start` in web-v3.
 
@@ -55,6 +64,10 @@ The clinic name and colour come from the clinic's profile (`/api/v1/clinic/brand
 | `WINSLOW_ASSISTANT_DAILY_LIMIT`, `WINSLOW_DRAFT_DAILY_LIMIT`, `WINSLOW_SIGNIN_PHONE_HOURLY_LIMIT`, `WINSLOW_SIGNIN_IP_HOURLY_LIMIT` | Rate limits (defaults 30, 300, 5, 20) |
 | `WINSLOW_ONCALL_PHONE` | Extra number paged for urgent BP |
 | `BEDROCK_PORTAL_MODEL_ID` | Bedrock model for the portal assistant and reply drafts |
+| `WINSLOW_VAPID_PUBLIC_KEY`, `WINSLOW_VAPID_PRIVATE_KEY`, `WINSLOW_VAPID_SUBJECT` | Browser push. Generate with `python web_push.py --generate-keys`, once per clinic network |
+| `WINSLOW_PUSH_HOSTS` | Extra push-service hosts to allow (the major browsers' are built in) |
+| `WINSLOW_CALENDAR_KEY` | Fernet key that encrypts calendar addresses (falls back to `WINSLOW_DELIVERY_KEY`) |
+| `WINSLOW_CALENDAR_HOSTS`, `WINSLOW_CALENDAR_MRN_PATTERN` | Extra ICS hosts to allow; the regex that finds an MRN in an event |
 | `FHIR_BASE_URL`, `FHIR_TOKEN_URL`, `FHIR_CLIENT_ID`, `FHIR_PRIVATE_KEY_PATH`, `FHIR_KEY_ID`, `FHIR_SCOPE`, `FHIR_SCHEDULE_FILTER` | SMART Backend Services pull of the EHR schedule |
 
 Run `python upgrade_v274.py` on existing databases. It's safe to re-run, and it adds the new tables and the `digest_subscriptions.role` column.
@@ -72,12 +85,14 @@ Run `python upgrade_v274.py` on existing databases. It's safe to re-run, and it 
 8. **Consent text.** Have the authorization document reviewed (legal) before the first real patient.
 9. **Texting BAA.** Ask Telnyx for a BAA, or choose a texting vendor that signs one.
 10. **Rotate exposed credentials.** START-HERE says some local passwords were shared in chat; rotate them.
+11. **Browser push keys.** Run `python web_push.py --generate-keys` per clinic network and store the three values as secrets.
+12. **Calendar key.** Set `WINSLOW_CALENDAR_KEY` (a Fernet key) per clinic network before clinicians connect calendars.
+13. **Next features to choose** (see [reference-video-gap-list.md](reference-video-gap-list.md)): assessments (which instruments), labs (EHR pull vs PDF service), cohort dashboard, in-app staff management, Dexcom.
 
 ### Known gaps (code)
-- **Web UI follow-ups.** No browser push yet (the bell polls every 60 s). The Worklist and Cohort pages are the v3.1 originals and don't yet link to alerts or messages.
-- **Companion keychain.** `pairPhone` can store the Bluetooth token, but `App.js` still needs a keychain-backed store (`expo-secure-store`) and a native rebuild.
-- **Web push.** "Web notifications" are an in-app feed today. Browser push (Web Push/VAPID) is not built.
-- **Calendar sources.** Calendars without patient ids (Google, Outlook) are supported only through CSV with MRNs. ICS and Graph sync aren't built.
-- **Migrations.** These are still idempotent `upgrade_*.py` scripts. Alembic before live PHI.
-- **Clinic networks.** Each clinic is its own deployment and database (`WINSLOW_CLINIC_ID`), set up with `provision_clinic.py` and [deploy-runbook.md](deploy-runbook.md). There is no infrastructure-as-code (Terraform or CDK) for the AWS pieces yet.
-- **Images.** The Dockerfiles are built and health-checked in CI only; they could not be built in the overnight sandbox.
+- **Worklist and Cohort pages** are still the v3.1 originals. The new Patients page covers the roster and tag filters; Cohort is off the main menu.
+- **Device notifications** (irregular rhythm, sleep apnea, hypertension) and **VO2 max** aren't ingested yet; the research says to show them as "needs cuff confirmation" and "estimate".
+- **Medications** aren't in the prep brief (needs EHR MedicationStatement), so "Titrate" isn't offered as a next step.
+- **Companion Bluetooth sync** reads its token from the keychain helper (`companionToken.js`), but the Bluetooth screens aren't wired into `App.js` yet; needs a native rebuild for expo-secure-store.
+- **iPhone push** works only after the clinician adds Herald to the Home Screen (Apple's rule for web push).
+- **Microsoft Graph / Google API calendar sync** isn't built; the private iCal address covers both without OAuth, read-only.

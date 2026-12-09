@@ -2,7 +2,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Activity, FileText, HeartPulse, MessageCircle, Send, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  Home, Activity, FileText, HeartPulse, MessageCircle, Send, ShieldCheck, Sparkles } from "lucide-react";
 import {
   askAssistant, ClinicNote, exchangeInvite, fmtDateTime, fmtDay, getMyData, getMyMessages, getMyNotes, HeraldError, MyData,
   PortalMessage, requestSignInLink, sendMyMessage,
@@ -11,13 +12,13 @@ import { BPChart } from "@/components/BPChart";
 import { useBranding } from "@/lib/useBranding";
 import { Badge, bpTone, Button, Card, ErrorNote, Stat } from "@/components/ui/kit";
 
-type Tab = "readings" | "messages" | "notes" | "assistant";
+type Tab = "home" | "readings" | "messages" | "notes" | "assistant";
 
 export default function PatientPortal() {
   const [state, setState] = useState<"loading" | "signed_out" | "ready">("loading");
   const [data, setData] = useState<MyData | null>(null);
   const [days, setDays] = useState(30);
-  const [tab, setTab] = useState<Tab>("readings");
+  const [tab, setTab] = useState<Tab>("home");
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -39,6 +40,7 @@ export default function PatientPortal() {
   if (state === "signed_out") return <Frame><SignIn /></Frame>;
 
   const tabs: { id: Tab; label: string; icon: React.ElementType }[] = [
+    { id: "home", label: "This week", icon: Home },
     { id: "readings", label: "My readings", icon: HeartPulse },
     { id: "messages", label: "Messages", icon: MessageCircle },
     { id: "notes", label: "From my care team", icon: FileText },
@@ -52,18 +54,57 @@ export default function PatientPortal() {
           const Icon = t.icon;
           return (
             <button key={t.id} type="button" onClick={() => setTab(t.id)}
-              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium ${tab === t.id ? "bg-sapphire-700 text-white" : "text-slate-600 hover:bg-canvas"}`}>
+              className={`flex min-h-[48px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-base font-medium ${tab === t.id ? "bg-sapphire-700 text-white" : "text-slate-600 hover:bg-canvas"}`}>
               <Icon className="h-4 w-4" /> {t.label}
             </button>
           );
         })}
       </nav>
       <ErrorNote message={error} />
+      {tab === "home" && data && <HomeCard data={data} onOpen={setTab} />}
       {tab === "readings" && data && <Readings data={data} days={days} setDays={setDays} />}
       {tab === "messages" && <Messages />}
       {tab === "notes" && <Notes />}
       {tab === "assistant" && <Assistant />}
     </Frame>
+  );
+}
+
+/** First screen for patients: one number, the goal, one next step. Large, high-contrast, plain words. */
+function HomeCard({ data, onOpen }: { data: MyData; onOpen: (t: Tab) => void }) {
+  const h = data.home;
+  const avg = h.week_average;
+  return (
+    <div className="space-y-4">
+      {h.alert_notice && (
+        <div role="alert" className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-5 text-lg leading-relaxed text-rose-900">{h.alert_notice}</div>
+      )}
+      <Card className="p-6 sm:p-8">
+        <p className="text-lg text-slate-700">Your blood pressure this week</p>
+        <p className={`mt-1 text-6xl font-semibold tabular-nums ${avg ? (h.at_goal ? "text-emerald-700" : "text-slate-900") : "text-slate-500"}`}>
+          {avg ? `${avg.systolic}/${avg.diastolic}` : "—"}
+        </p>
+        <p className="mt-2 text-lg text-slate-700">Goal: under {h.goal.systolic}/{h.goal.diastolic}</p>
+        <p className="mt-1 text-lg text-slate-700">{h.status}</p>
+        <div className="mt-6" aria-label={`${h.days_measured} of ${h.days_in_week} days measured`}>
+          <p className="text-lg font-medium text-slate-900">{h.days_measured} of {h.days_in_week} days done</p>
+          <div className="mt-2 flex gap-1.5">
+            {Array.from({ length: h.days_in_week }, (_, i) => (
+              <span key={i} className={`h-4 flex-1 rounded-full ${i < h.days_measured ? "bg-emerald-600" : "bg-silver-200"}`} />
+            ))}
+          </div>
+        </div>
+      </Card>
+      <Card className="p-6">
+        <p className="text-base font-semibold uppercase tracking-wide text-slate-500">Your next step</p>
+        <p className="mt-1 text-xl leading-relaxed text-slate-900">{h.next_step}</p>
+      </Card>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <button type="button" onClick={() => onOpen("messages")} className="min-h-[56px] rounded-xl bg-sapphire-700 px-4 py-3 text-lg font-semibold text-white shadow-sm">Message my care team</button>
+        <button type="button" onClick={() => onOpen("readings")} className="min-h-[56px] rounded-xl border-2 border-silver-300 bg-surface px-4 py-3 text-lg font-semibold text-slate-800">See all my readings</button>
+      </div>
+      <p className="text-base text-slate-600">For chest pain, trouble breathing, weakness, or trouble speaking, call 911.</p>
+    </div>
   );
 }
 

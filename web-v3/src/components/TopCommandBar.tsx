@@ -5,6 +5,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  ListChecks,
+  Radar,
+  Users,
   BellRing,
   Calendar,
   CalendarClock,
@@ -44,10 +47,12 @@ export function TopCommandBar({
 
   const navItems = [
     { href: "/", label: "Worklist", icon: Activity },
+    { href: "/patients", label: "Patients", icon: Users },
     { href: "/alerts", label: "BP Alerts", icon: BellRing },
+    { href: "/signals", label: "Signals", icon: Radar },
+    { href: "/tasks", label: "Tasks", icon: ListChecks },
     { href: "/schedule", label: "Schedule & Prep", icon: CalendarClock },
     { href: "/inbox", label: "Inbox", icon: Inbox },
-    { href: "/cohort", label: "Cohort", icon: FileSpreadsheet },
     { href: "/operations", label: "Connections", icon: SlidersHorizontal },
     { href: "/settings", label: "Settings", icon: Settings },
     { href: "/admin", label: "Admin", icon: ShieldCheck },
@@ -77,7 +82,7 @@ export function TopCommandBar({
           <nav className="hidden items-center gap-1 overflow-x-auto rounded-lg border border-silver-200 bg-canvas p-1 md:flex">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+              const active = item.href === "/" ? pathname === "/" : item.href === "/patients" ? pathname.startsWith("/patient") : pathname.startsWith(item.href);
               return (
                 <Link
                   key={item.href}

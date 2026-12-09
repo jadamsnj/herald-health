@@ -10,6 +10,8 @@ const KIND_STYLE: Record<string, string> = {
   bp_trend_reminder: "bg-amber-400",
   patient_message: "bg-sapphire-600",
   worklist: "bg-emerald-600",
+  metric_rule: "bg-amber-500",
+  task_due: "bg-slate-500",
 };
 
 /** In-app notifications: 7 AM worklist, BP alerts and patient messages. Polls every 60 seconds. */
@@ -51,8 +53,10 @@ export function NotificationBell() {
       load();
     }
     const url = new URL(item.link, window.location.origin);
-    const target = item.kind.startsWith("bp_") ? "/alerts" : item.kind === "patient_message" ? "/inbox" : "/";
     const pid = url.hash.split("/")[1];
+    if (item.kind === "task_due") { window.location.href = "/tasks"; return; }
+    if (item.kind === "metric_rule") { window.location.href = pid ? `/patient?id=${encodeURIComponent(pid)}` : "/signals"; return; }
+    const target = item.kind.startsWith("bp_") ? "/alerts" : item.kind === "patient_message" ? "/inbox" : "/";
     window.location.href = pid && target !== "/" ? `${target}?patient=${encodeURIComponent(pid)}` : target;
   };
 

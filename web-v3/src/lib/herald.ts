@@ -63,12 +63,15 @@ export interface PrepBrief {
   blood_pressure: {
     readings_14d: number; days_with_readings_14d: number;
     average_14d: { systolic: number; diastolic: number } | null;
+    average_7d?: { systolic: number; diastolic: number; days: number } | null;
+    since_last_visit?: { last_visit: string; systolic_then: number | null; systolic_change: number | null } | null;
     latest: { systolic: number; diastolic: number; measured_at: string; source: string | null } | null;
   };
   weight: { latest: { weight: number; unit: string; measured_at: string } | null };
   wearable: { synced_days_21d: number; sources: { provider: string; status: string; latest_day: string | null }[] };
   triage: { tier: string; summary_date: string; headline: string; priority_score: number } | null;
   open_alerts: { id: string; kind: string; opened_at: string }[];
+  open_followups?: { id: string; title: string; due_on: string }[];
   latest_checkin: { date: string; symptoms: string[]; note: string | null } | null;
   talking_points: string[];
   disclaimer: string;
@@ -112,6 +115,10 @@ export interface MyData {
   blood_pressure: { measured_at: string; systolic: number; diastolic: number; source: string | null }[];
   weight: { measured_at: string; weight: number; unit: string }[];
   recovery: { date: string; resting_hr_bpm: number | null; hrv_ms: number | null; sleep_minutes: number | null; spo2_pct: number | null; source: string }[];
+  home: {
+    week_average: { systolic: number; diastolic: number } | null; goal: { systolic: number; diastolic: number };
+    at_goal: boolean | null; days_measured: number; days_in_week: number; status: string; next_step: string; alert_notice: string | null;
+  };
 }
 export const getMyData = (days = 30) => call<MyData>(`/api/v1/patient/my-data?days=${days}`);
 export const getMyMessages = () => call<{ messages: PortalMessage[]; notice: string }>("/api/v1/patient/messages");
@@ -226,12 +233,22 @@ export const removeCalendarFeed = (id: string) =>
   call<{ status: string }>(`/api/v1/doctor/me/calendar-feeds/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 // ---------- care management: roster, chart, tags, tasks, templates, time log, signals ----------
-export interface RosterRow {
+export type RosterRow = {
   patient_id: string; name: string; age: number; tags: string[]; assigned_clinician_id: string; tier: string | null;
   bp_avg_14d: { systolic: number; diastolic: number } | null; bp_days_14d: number;
   resting_hr: number | null; hrv: number | null; sleep_minutes: number | null; steps_7d: number | null;
   weight: number | null; spo2: number | null; last_data_at: string | null;
   open_alerts: number; unread_messages: number; open_tasks: number; next_visit: string | null;
+} & Preventive;
+export interface Preventive {
+  bp_7d: { systolic: number; diastolic: number | null; days: number } | null;
+  bp_target: { systolic: number; diastolic: number }; bp_at_target: boolean | null;
+  bp_trend: "up" | "down" | "flat" | null; bp_trend_per_week: number | null; bp_variability_sd: number | null;
+  reading_days_30: number; days_since_reading: number | null;
+  followups_overdue: number; followup_overdue_days: number;
+  resting_hr_vs_baseline_pct: number | null; weight_change_30d: number | null; weight_change_90d: number | null;
+  steps_7d: number | null; steps_target: number;
+  next_action: string | null; next_action_why: string;
 }
 export const getRoster = (tag?: string) =>
   call<{ as_of: string; patients: RosterRow[] }>(`/api/v1/doctor/patients/roster${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`);
@@ -252,6 +269,7 @@ export interface TimeEntry { id: string; logged_on: string; minutes: number; act
 export interface AlertHistoryItem { id: string; type: string; name: string; status: string; at: string; detail: Record<string, unknown> }
 export interface PatientChart {
   patient: { patient_id: string; name: string; age: number; tags: string[]; assigned_clinician_id: string };
+  preventive: Preventive;
   period_days: number; through: string; metrics: Record<string, MetricCard>; alert_history: AlertHistoryItem[];
   tasks: CareTask[]; time_log: { month_minutes: number; entries: TimeEntry[] };
   journal: { date: string; energy: number | null; stress: number | null; symptoms: string[]; lifestyle: string[]; note: string | null }[];

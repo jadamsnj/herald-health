@@ -9,7 +9,7 @@ import {
 } from "@/lib/herald";
 import { BPChart } from "@/components/BPChart";
 import { Sparkline } from "@/components/Sparkline";
-import { Badge, Button, Card, ClinicShell, Empty, ErrorNote, bpTone } from "@/components/ui/kit";
+import { Badge, Button, Card, ClinicShell, Empty, ErrorNote, Stat, bpTone } from "@/components/ui/kit";
 import { PREVENTIVE_METRIC_ORDER, metricHelp } from "@/lib/preventiveMetrics";
 
 const TABS = ["overview", "alerts", "notes", "tasks", "journal", "time", "visits"] as const;
@@ -17,6 +17,7 @@ type TabId = (typeof TABS)[number];
 const TAB_LABEL: Record<TabId, string> = { overview: "Overview", alerts: "Alert history", notes: "Notes", tasks: "Tasks",
   journal: "Check-ins", time: "Time log", visits: "Visits" };
 const PERIODS = [7, 14, 30, 90];
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const ACTIVITY_LABEL: Record<string, string> = { data_review: "Data review", call: "Phone call", message: "Messaging", visit_prep: "Visit prep", other: "Other" };
 
 /** One patient's chart: their home and wearable metrics against their own history, and everything the team owes them. */
@@ -53,7 +54,7 @@ export default function PatientChartPage() {
   return (
     <ClinicShell
       title={p.name}
-      subtitle={`Age ${p.age} · ${chart.alert_history.filter((a) => a.status === "open").length} open alerts · ${openTasks} open tasks · ${chart.time_log.month_minutes} min logged this month`}
+      subtitle={`Age ${p.age} · ${plural(chart.alert_history.filter((a) => a.status === "open").length, "open alert")} · ${plural(openTasks, "open task")} · ${chart.time_log.month_minutes} min logged this month`}
       actions={<>
         <Link href={`/inbox?patient=${encodeURIComponent(pid)}`} className="inline-flex items-center gap-1.5 rounded-lg border border-silver-200 bg-surface px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-silver-100">
           <MessageSquare className="h-4 w-4" /> Message
@@ -116,8 +117,26 @@ function Overview({ chart, bp, days, setDays }: { chart: PatientChart; bp: MyDat
   const ids = PREVENTIVE_METRIC_ORDER.filter((id) => chart.metrics[id]);
   const extra = Object.keys(chart.metrics).filter((id) => !ids.includes(id));
   const sys = chart.metrics.systolic, dia = chart.metrics.diastolic;
+  const pv = chart.preventive;
+  const trend = pv.bp_trend === "up" ? "Rising" : pv.bp_trend === "down" ? "Falling" : pv.bp_trend === "flat" ? "Steady" : "Not enough readings";
   return (
     <div className="space-y-4">
+      <Card className="p-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Stat label="Home BP, last 7 days" tone={pv.bp_7d ? (pv.bp_at_target ? "emerald" : bpTone(pv.bp_7d.systolic, pv.bp_7d.diastolic)) : "amber"}
+            value={pv.bp_7d ? `${pv.bp_7d.systolic}/${pv.bp_7d.diastolic ?? "—"}` : "No readings"}
+            hint={pv.bp_7d ? `Goal under ${pv.bp_target.systolic}/${pv.bp_target.diastolic} · ${pv.bp_7d.days} of 7 days` : pv.days_since_reading == null ? "Never measured" : `None for ${pv.days_since_reading} days`} />
+          <Stat label="BP trend, 21 days" value={trend}
+            hint={pv.bp_trend_per_week != null ? `${pv.bp_trend_per_week > 0 ? "+" : ""}${pv.bp_trend_per_week} mmHg a week · spread ±${pv.bp_variability_sd ?? "—"}` : "Needs 7 days of readings"} />
+          <Stat label="Follow-ups" tone={pv.followups_overdue ? "rose" : undefined}
+            value={pv.followups_overdue ? `${pv.followup_overdue_days} days overdue` : "None overdue"} hint={`${chart.tasks.filter((t) => t.status === "open").length} open`} />
+          <Stat label="Reading days, last 30" value={`${pv.reading_days_30} of 30`} tone={pv.reading_days_30 < 12 ? "amber" : undefined}
+            hint={pv.days_since_reading ? `Last reading ${pv.days_since_reading} days ago` : pv.days_since_reading === 0 ? "Measured today" : "No readings yet"} />
+        </div>
+        <p className="mt-3 text-sm text-slate-700">
+          <span className="font-semibold">{pv.next_action ? `Next step: ${pv.next_action}.` : "On track."}</span> {pv.next_action ? pv.next_action_why : ""}
+        </p>
+      </Card>
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold text-slate-900">Last {days} days compared with the {days} days before</h2>
         <div className="flex rounded-lg border border-silver-200 bg-surface p-1 text-sm">
@@ -144,7 +163,7 @@ function Overview({ chart, bp, days, setDays }: { chart: PatientChart; bp: MyDat
           const m = chart.metrics[id];
           return (
             <Card key={id} className="p-4">
-              <p className="text-xs font-medium text-slate-500">{m.label}</p>
+              <p className="text-xs font-medium text-slate-500">{m.label}{id === "hrv" ? " · background only" : ""}</p>
               <p className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{fmtMetric(m.latest?.value, m.unit)}<span className="ml-1 text-xs font-normal text-slate-500">{m.unit === "min" ? "" : m.unit}</span></p>
               <p className="text-[11px] text-slate-500">{m.latest ? `Latest ${fmtDay(m.latest.date)}` : ""} · avg {fmtMetric(m.average, m.unit)} · {m.days_with_data} days</p>
               <div className="my-2"><Sparkline points={m.series} /></div>
@@ -321,22 +340,25 @@ function Visits({ chart }: { chart: PatientChart }) {
   );
 }
 
-/** What the patient sees in their portal, so staff can walk them through it on a call. */
+/** What the patient sees first in their portal, so staff can walk them through it on a call. */
 function PatientPreview({ data, onClose }: { data: MyData & { patient_name: string }; onClose: () => void }) {
-  const avg = data.summary.bp_average_14d;
+  const h = data.home;
   return (
     <div role="dialog" aria-modal="true" aria-label="Patient view" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
       <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-surface p-6 shadow-2xl">
         <div className="flex items-center justify-between">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Patient view · {data.patient_name}</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">What {data.patient_name} sees first</p>
           <button type="button" onClick={onClose} aria-label="Close"><X className="h-5 w-5" /></button>
         </div>
-        <p className="mt-4 text-lg text-slate-700">Your blood pressure, last 14 days</p>
-        <p className="text-5xl font-semibold tabular-nums text-slate-900">{avg ? `${avg.systolic}/${avg.diastolic}` : "No readings yet"}</p>
-        {avg && <p className="text-base text-slate-600">average of {avg.readings} readings</p>}
-        <p className="mt-4 text-lg text-slate-700">Resting heart rate, 21-day average: <strong>{data.summary.resting_hr_average_21d ?? "—"}</strong></p>
-        <div className="mt-4"><BPChart points={data.blood_pressure} height={200} /></div>
-        <Button className="mt-4" onClick={onClose}>Close</Button>
+        {h.alert_notice && <p className="mt-4 rounded-xl border-2 border-rose-300 bg-rose-50 p-4 text-base text-rose-900">{h.alert_notice}</p>}
+        <p className="mt-4 text-lg text-slate-700">Your blood pressure this week</p>
+        <p className="text-6xl font-semibold tabular-nums text-slate-900">{h.week_average ? `${h.week_average.systolic}/${h.week_average.diastolic}` : "—"}</p>
+        <p className="mt-1 text-lg text-slate-700">Goal: under {h.goal.systolic}/{h.goal.diastolic}. {h.status}</p>
+        <p className="mt-4 text-lg font-medium text-slate-900">{h.days_measured} of {h.days_in_week} days done</p>
+        <div className="mt-2 flex gap-1.5">{Array.from({ length: h.days_in_week }, (_, i) => <span key={i} className={`h-3 flex-1 rounded-full ${i < h.days_measured ? "bg-emerald-600" : "bg-silver-200"}`} />)}</div>
+        <p className="mt-5 text-sm font-semibold uppercase tracking-wide text-slate-500">Next step</p>
+        <p className="text-xl text-slate-900">{h.next_step}</p>
+        <Button className="mt-6" onClick={onClose}>Close</Button>
       </div>
     </div>
   );
