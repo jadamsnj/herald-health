@@ -384,3 +384,38 @@ class BPAlert(Base):
     details: Mapped[dict] = mapped_column(JSONB, default=dict)
     resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     resolved_by: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+class ClinicAppointment(Base):
+    """A visit from the clinic's EHR or calendar (FHIR R4 Appointment, CSV export). Same table as the v3 extension."""
+    __tablename__ = "clinic_appointments"
+    __table_args__ = (Index("ix_appt_clinic_start", "clinic_id", "scheduled_start_utc"),)
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    clinician_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_name: Mapped[str] = mapped_column(String(160))
+    scheduled_start_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    duration_minutes: Mapped[int] = mapped_column(Integer, default=20)
+    visit_type: Mapped[str] = mapped_column(String(120), default="Follow-Up Visit")
+    fhir_status: Mapped[str] = mapped_column(String(24), default="booked")
+    room_label: Mapped[Optional[str]] = mapped_column(String(40))
+    external_source: Mapped[str] = mapped_column(String(40), default="manual")
+
+
+class PatientExternalId(Base):
+    """Links a Herald patient to their record in an EHR (FHIR Patient id or MRN) or other system."""
+    __tablename__ = "patient_external_ids"
+    clinic_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    system: Mapped[str] = mapped_column(String(200), primary_key=True)
+    value: Mapped[str] = mapped_column(String(128), primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+
+
+class StaffExternalId(Base):
+    """Links an EHR Practitioner reference to a Herald clinician id."""
+    __tablename__ = "staff_external_ids"
+    clinic_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    system: Mapped[str] = mapped_column(String(200), primary_key=True)
+    value: Mapped[str] = mapped_column(String(128), primary_key=True)
+    clinician_id: Mapped[str] = mapped_column(String(64))

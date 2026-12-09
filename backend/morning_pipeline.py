@@ -23,6 +23,7 @@ from models import DailyTriageScore, DeliveryOutbox, PipelineRun, Patient, Devic
 from wearables_bridge import Enrollment, reconcile
 from worklist_delivery import notify_worklist_ready
 from bp_alerts import evaluate_trends
+from visit_prep import fhir_configured, pull_schedule
 from workspace_auth import clinic_id, demo_mode, public_url, require_operator
 
 router = APIRouter(tags=["Daily operations"])
@@ -71,6 +72,13 @@ async def run_pipeline(db, target_date, phase):
         if changed_day == target_date:
             scoring = scored
     bp_trends = await evaluate_trends(db, clinic, target_date) if phase == "prepare" else None
+    schedule = None
+    if phase == "prepare" and fhir_configured():
+        try:
+            async with db.begin_nested():
+                schedule = await pull_schedule(db, clinic, target_date, days=2)
+        except Exception as error:  # EHR outages must not block the worklist
+            failures.append({"stage": "schedule", "code": type(error).__name__})
     summaries = 0
     # Run after reconciliation, so summaries use current measurements and patient check-ins.
     if os.getenv("WINSLOW_PREGENERATE_SUMMARIES") == "true":
@@ -96,7 +104,7 @@ async def run_pipeline(db, target_date, phase):
         deliveries = sent["email"] + sent["sms"]
         failures.extend(f for f in sent["failures"] if f.get("code") != "DISABLED")
     result = {"status": "partial" if failures else "completed", "date": target_date.isoformat(), "phase": phase,
-              "wearable_patients_synced": synced, "summaries_prepared": summaries, "deliveries_queued": deliveries, "notifications_created": notifications, "bp_trends": bp_trends,
+              "wearable_patients_synced": synced, "summaries_prepared": summaries, "deliveries_queued": deliveries, "notifications_created": notifications, "bp_trends": bp_trends, "schedule": schedule,
               "delivery_enabled": delivery_enabled(), "failures": failures, **scoring}
     # JSONB stores dates as strings, not native dates.
     result["summary_date"] = target_date.isoformat()
