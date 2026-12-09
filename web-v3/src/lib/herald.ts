@@ -119,6 +119,7 @@ export const sendMyMessage = (body: string) => call<PortalMessage>("/api/v1/pati
 export const getMyNotes = () => call<{ notes: ClinicNote[] }>("/api/v1/patient/notes");
 export const askAssistant = (question: string) =>
   call<{ answer: string; source: string; disclaimer: string }>("/api/v1/patient/assistant", { body: { question } });
+export const exchangeInvite = (token: string) => call<{ status: string }>("/api/v1/onboarding/exchange", { body: { token } });
 export const requestSignInLink = (phone: string) => call<{ status: string }>("/api/v1/portal/sign-in-link", { body: { phone_e164: phone } });
 
 // ---------- formatting ----------

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Activity, FileText, HeartPulse, MessageCircle, Send, ShieldCheck, Sparkles } from "lucide-react";
 import {
-  askAssistant, ClinicNote, fmtDateTime, fmtDay, getMyData, getMyMessages, getMyNotes, HeraldError, MyData,
+  askAssistant, ClinicNote, exchangeInvite, fmtDateTime, fmtDay, getMyData, getMyMessages, getMyNotes, HeraldError, MyData,
   PortalMessage, requestSignInLink, sendMyMessage,
 } from "@/lib/herald";
 import { BPChart } from "@/components/BPChart";
@@ -26,7 +26,13 @@ export default function PatientPortal() {
       else { setError((e as Error).message); setState("ready"); }
     }
   }, [days]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    // A texted sign-in link lands here as /portal#token=...; trade it for the session cookie, then drop it from the URL.
+    const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
+    if (!token) { load(); return; }
+    history.replaceState(null, "", window.location.pathname);
+    exchangeInvite(token).catch((e) => setError((e as Error).message)).finally(load);
+  }, [load]);
 
   if (state === "loading") return <Frame><p className="py-20 text-center text-sm text-slate-500">Loading your health summary…</p></Frame>;
   if (state === "signed_out") return <Frame><SignIn /></Frame>;

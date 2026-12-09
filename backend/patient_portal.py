@@ -305,7 +305,7 @@ async def draft_reply(patient_id: str, request: Request, db: AsyncSession = Depe
     data = await patient_data(db, patient, 30)
     thread = [{"from": m.author_type, "body": m.body} for m in (await _thread(db, staff["clinic_id"], patient_id, 10))]
     alerts = [{"kind": a.kind, "details": a.details} for a in (await db.scalars(select(BPAlert).where(
-        BPAlert.patient_id == patient_id, BPAlert.status == "open"))).all()]
+        BPAlert.patient_id == patient_id, BPAlert.clinic_id == staff["clinic_id"], BPAlert.status == "open"))).all()]
     prompt = json.dumps({"recent_messages": thread, "open_alerts": alerts, **_deidentified(data)}, default=str)
     model_draft = await asyncio.to_thread(_converse, DRAFT_SYSTEM, prompt)
     draft = model_draft or ("Thank you for your message. " + offline_explanation(data) +
@@ -337,6 +337,6 @@ async def sign_in_link(payload: SignInRequest, db: PatientDB):
             expiry = _now() + timedelta(minutes=15)
             db.add(PatientInvitation(token_hash=token_hash(token), patient_id=patient.id, expires_at=expiry))
             await enqueue(db, "signin:" + token_hash(token), "sms", patient.phone_e164, "Herald Health sign-in",
-                          "Your Herald Health sign-in link (expires in 15 minutes): " + public_url() + "/connect#token=" + token,
+                          "Your Herald Health sign-in link (expires in 15 minutes): " + public_url() + "/portal#token=" + token,
                           expires_at=expiry)
     return {"status": "If this number belongs to an enrolled patient, a sign-in link is on its way."}
