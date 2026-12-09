@@ -85,7 +85,8 @@ async def auth_middleware(request, call_next):
     path = request.url.path
     try:
         if path in PUBLIC or path.startswith(("/assets/", "/auth/")) or path.startswith(PATIENT_PREFIXES) \
-                or (path.startswith("/api/v1/lab-feeds/") and path.endswith("/messages")):  # feed token checked in lab_feeds
+                or (path.startswith("/api/v1/lab-feeds/") and path.endswith("/messages")) \
+                or path.startswith("/api/v1/forum-hub/"):  # feed token / clinic key checked in their handlers
             response = await call_next(request)
         elif path in {"/api/v1/jobs/run-daily-pipeline", "/api/v1/jobs/dispatch-deliveries", "/api/v1/jobs/sync-schedule", "/api/v1/jobs/sync-labs", "/api/v1/jobs/sync-dexcom", "/api/v1/jobs/poll-lab-feeds"}:
             expected = os.getenv("WINSLOW_JOB_TOKEN", "")

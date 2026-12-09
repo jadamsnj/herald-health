@@ -546,3 +546,22 @@ export type LabInboxItem = { id: string; received_at: string; lab: string; tests
 export const getLabInbox = () => call<{ messages: LabInboxItem[] }>("/api/v1/doctor/lab-inbox");
 export const matchLabMessage = (id: string, patient_id: string, remember_identifier?: string) =>
   call<{ filed: number }>(`/api/v1/doctor/lab-inbox/${id}/match`, { body: { patient_id, remember_identifier } });
+
+// ---------- Herald Commons (cross-clinic forum) ----------
+export type ForumPostItem = { id: string; community: string; kind: "discussion" | "protocol" | "study"; title: string; clinic_name: string;
+  author_name: string; created_at: string; score: number; comments: number; my_vote: number; own_clinic: boolean; status: string; excerpt: string };
+export type ForumComment = { id: string; parent_id: string | null; body: string; clinic_name: string; author_name: string; created_at: string;
+  score: number; my_vote: number; own_clinic: boolean };
+export type ForumPostFull = ForumPostItem & { body: string; attachment: { type: "protocol"; name: string; version: number; rules: Protocol["rules"] }
+  | { type: "study"; metrics: Record<string, string | number | null> } | null; comment_list: ForumComment[] };
+export const getForumPosts = (p: { community?: string; sort?: string; q?: string }) => {
+  const q = new URLSearchParams(); Object.entries(p).forEach(([k, v]) => { if (v) q.set(k, v); });
+  return call<{ posts: ForumPostItem[]; communities: Record<string, string> }>(`/api/v1/forum/posts?${q}`);
+};
+export const getForumPost = (id: string) => call<ForumPostFull>(`/api/v1/forum/posts/${id}`);
+export const createForumPost = (body: { community: string; title: string; body: string; no_patient_details: boolean; share_protocol_id?: string; share_study?: boolean }) =>
+  call<ForumPostFull>("/api/v1/forum/posts", { body });
+export const commentForum = (id: string, body: string, parent_id?: string) => call<{ id: string }>(`/api/v1/forum/posts/${id}/comments`, { body: { body, parent_id } });
+export const voteForum = (id: string, value: -1 | 0 | 1) => call<{ score: number; my_vote: number }>(`/api/v1/forum/items/${id}/vote`, { body: { value } });
+export const reportForum = (id: string) => call<{ reported: boolean }>(`/api/v1/forum/items/${id}/report`, { method: "POST", body: {} });
+export const removeForum = (id: string) => call<{ removed: boolean }>(`/api/v1/forum/items/${id}/remove`, { method: "POST", body: {} });

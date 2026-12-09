@@ -897,3 +897,52 @@ class LabFeedMessage(Base):
     content: Mapped[str] = mapped_column(Text)  # the HL7 message, Fernet-encrypted
     error: Mapped[Optional[str]] = mapped_column(String(300))
     matched_by: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+# ---------- Herald Commons: the cross-clinic forum (hub tables; only the hub deployment writes these) ----------
+
+class ForumPost(Base):
+    """A post shared between clinics. No patient details: text is screened, and shared studies only carry
+    aggregate numbers with small groups suppressed."""
+    __tablename__ = "forum_posts"
+    __table_args__ = (Index("ix_forum_post_feed", "community", "status", "created_at"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    community: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(12))  # discussion | protocol | study
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    attachment: Mapped[Optional[Dict]] = mapped_column(JSONB)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    clinic_name: Mapped[str] = mapped_column(String(160))
+    author_id: Mapped[str] = mapped_column(String(64))
+    author_name: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    comment_count: Mapped[int] = mapped_column(Integer, default=0)
+    reports: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(12), default="visible")  # visible | held | removed
+
+
+class ForumComment(Base):
+    __tablename__ = "forum_comments"
+    __table_args__ = (Index("ix_forum_comment_post", "post_id", "created_at"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    post_id: Mapped[str] = mapped_column(ForeignKey("forum_posts.id", ondelete="CASCADE"))
+    parent_id: Mapped[Optional[str]] = mapped_column(String(36))
+    body: Mapped[str] = mapped_column(String(5000))
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    clinic_name: Mapped[str] = mapped_column(String(160))
+    author_id: Mapped[str] = mapped_column(String(64))
+    author_name: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    reports: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(12), default="visible")
+
+
+class ForumVote(Base):
+    __tablename__ = "forum_votes"
+    target_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    voter: Mapped[str] = mapped_column(String(140), primary_key=True)  # clinic_id:author_id
+    value: Mapped[int] = mapped_column(Integer)  # 1 | -1
+    reported: Mapped[bool] = mapped_column(Boolean, default=False)
