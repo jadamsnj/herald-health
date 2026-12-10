@@ -30,6 +30,33 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p 'test_*.py'
 
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - run: terraform fmt -check -recursive
+      - name: Validate each stack
+        run: |
+          for d in modules/clinic_network shared clinics/example clinics/winslow-staging; do
+            (cd "$d" && terraform init -backend=false -input=false && terraform validate)
+          done
+      - name: Plan test with mocked AWS (synthetic clinic)
+        working-directory: deploy/terraform/modules/clinic_network
+        run: terraform test
+      - name: Staging settings against mocked AWS
+        working-directory: deploy/terraform/clinics/winslow-staging
+        run: terraform test -var-file=winslow.tfvars
+      - name: Deploy policies are valid JSON within IAM size limits
+        working-directory: deploy/iam
+        run: |
+          for f in *.json; do python3 -c "import json,sys; t=open(sys.argv[1]).read(); json.loads(t); n=len(''.join(t.split())); print(sys.argv[1], n); sys.exit(n > 6144)" "$f"; done
+
   companion:
     runs-on: ubuntu-latest
     defaults:
@@ -68,6 +95,6 @@ jobs:
           for i in $(seq 1 30); do docker exec db pg_isready -U postgres && break; sleep 2; done
           docker run -d --name api --network herald -p 8002:8002 \
             -e DATABASE_URL=postgresql+asyncpg://postgres:ci-only@db:5432/herald_ci -e WINSLOW_AUTH_MODE=demo \
-            herald-api sh -c "python upgrade_v274.py && uvicorn main:app --host 0.0.0.0 --port 8002"
+            herald-api sh -c "python migrate.py && uvicorn main:app --host 0.0.0.0 --port 8002"
           for i in $(seq 1 30); do curl -fsS localhost:8002/healthz && exit 0; sleep 2; done
           docker logs api; exit 1

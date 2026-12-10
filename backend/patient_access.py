@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from wearable_history import import_history
 from source_monitoring import source_rows
 from device_registry import ow_client, mobile_options, cloud_choices, connection_rows, verify_connections
+from patient_language import lang_of, t
 from models import MobileDeviceToken, MobilePairing, WearableHistoryRequest, DeviceConnection, Patient, PatientDailyCheckIn, PatientInvitation, PatientSession, WearableEnrollment, DailyTriageScore, DeliveryOutbox, get_db
 from workspace_auth import check_origin, clinic_id, demo_mode, public_url, require_operator
 
@@ -88,7 +89,7 @@ async def invite(payload: InviteRequest, request: Request, db: PatientDB):
     if payload.send_sms:
         from delivery import enqueue
         await enqueue(db, "invite:" + token_hash(token), "sms", patient.phone_e164,
-                      "Herald Health invitation", "Your private Herald Health invitation: " + link, expires_at=expiry)
+                      "Herald Health invitation", t(lang_of(patient), "sms.invite", link=link), expires_at=expiry)
     return {"patient_id": patient.id, "invite_url": link, "expires_at": expiry, "delivery": "queued" if payload.send_sms else "link_created"}
 
 

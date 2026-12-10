@@ -66,6 +66,19 @@ from spot_observations import router as spot_router
 from morning_pipeline import router as pipeline_router, lifespan
 from hipaa import audit_middleware
 from clinic_admin import router as clinic_admin_router
+from web_push import router as web_push_router
+from calendar_feeds import router as calendar_router
+from care_management import router as care_router
+from assessments import router as assessments_router
+from labs import router as labs_router
+from dexcom import router as dexcom_router
+from cohorts import router as cohorts_router
+from staff import router as staff_router
+from clinician_agent import router as agent_router
+from data_import import router as import_router
+from lab_feeds import router as lab_feeds_router
+from forum import router as forum_router
+from device_check import router as device_check_router
 
 app = FastAPI(title="Herald Health Preventive Triage & Clinical Agent API", version="2.7.4", lifespan=lifespan)
 app.middleware("http")(auth_middleware)
@@ -83,6 +96,19 @@ app.include_router(bp_alerts_router)
 app.include_router(visit_prep_router)
 app.include_router(portal_router)
 app.include_router(clinic_admin_router)
+app.include_router(web_push_router)
+app.include_router(calendar_router)
+app.include_router(care_router)
+app.include_router(assessments_router)
+app.include_router(labs_router)
+app.include_router(dexcom_router)
+app.include_router(cohorts_router)
+app.include_router(staff_router)
+app.include_router(agent_router)
+app.include_router(import_router)
+app.include_router(lab_feeds_router)
+app.include_router(forum_router)
+app.include_router(device_check_router)
 WEB_ROOT = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=WEB_ROOT), name="assets")
 

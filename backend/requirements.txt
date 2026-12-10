@@ -13,3 +13,9 @@ apscheduler>=3.11,<4
 PyJWT[crypto]>=2.10,<3
 itsdangerous>=2.2,<3
 cryptography>=44
+pywebpush>=2.0,<3
+icalendar>=6,<8
+recurring-ical-events>=3.3,<4
+pypdf>=5,<8
+defusedxml==0.7.1
+alembic==1.14.0

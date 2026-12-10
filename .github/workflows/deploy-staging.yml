@@ -1,0 +1,127 @@
+name: deploy kind staging
+# Kind Health staging (winslow.staging.kindsignals.com). Synthetic patient data only.
+# Runs when a pushed commit message contains [deploy-staging] (or by hand once this file is on the default branch).
+# plan: shows what would change (environment kind-staging-plan, no approval).
+# apply: waits for a required reviewer on the kind-staging environment, then applies, pushes images and
+#        prepares the database. No AWS keys are stored in GitHub: both jobs assume roles through OIDC.
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-kind-staging
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  TF_IN_AUTOMATION: "1"
+  BOUNDARY: arn:aws:iam::840448280926:policy/herald-workload-boundary
+  CLINIC_DIR: deploy/terraform/clinics/winslow-staging
+
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deploy-staging]')
+    runs-on: ubuntu-latest
+    environment: kind-staging-plan
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Plan
+        run: |
+          set -euo pipefail
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          [ "$ACCOUNT" = "840448280926" ] || { echo "Wrong account"; exit 1; }
+          TAG="sha-${GITHUB_SHA::7}"
+          init() { terraform -chdir="$1" init -input=false -backend-config="bucket=herald-terraform-state-$ACCOUNT" -backend-config="$2"; }
+          init deploy/terraform/shared ../backend.hcl
+          terraform -chdir=deploy/terraform/shared plan -input=false -no-color -var "permissions_boundary_arn=$BOUNDARY" | tee shared.txt
+          init "$CLINIC_DIR" ../../backend.hcl
+          terraform -chdir="$CLINIC_DIR" plan -input=false -no-color -var-file=winslow.tfvars -var "image_tag=$TAG" | tee clinic.txt
+          {
+            echo "## Shared (images, push role)"; echo '```'; grep -E '^Plan:|No changes' shared.txt || true; echo '```'
+            echo "## winslow.staging.kindsignals.com ($TAG)"; echo '```'; grep -E '^Plan:|No changes' clinic.txt || true
+            grep -E '^  # .* will be (created|destroyed|replaced)|must be replaced' clinic.txt | head -150 || true; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  apply:
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: kind-staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Apply shared (image repositories, push role)
+        id: shared
+        run: |
+          set -euo pipefail
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          [ "$ACCOUNT" = "840448280926" ] || { echo "Wrong account"; exit 1; }
+          echo "account=$ACCOUNT" >> "$GITHUB_OUTPUT"
+          terraform -chdir=deploy/terraform/shared init -input=false -backend-config="bucket=herald-terraform-state-$ACCOUNT" -backend-config=../backend.hcl
+          terraform -chdir=deploy/terraform/shared apply -input=false -auto-approve -var "permissions_boundary_arn=$BOUNDARY"
+          echo "push_role=$(terraform -chdir=deploy/terraform/shared output -raw image_push_role_arn)" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ steps.shared.outputs.push_role }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push images (linux/amd64)
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          set -euo pipefail
+          TAG="sha-${GITHUB_SHA::7}"
+          if aws ecr describe-images --repository-name herald-api --image-ids imageTag="$TAG" >/dev/null 2>&1 &&
+             aws ecr describe-images --repository-name herald-web --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "Images $TAG already pushed"; exit 0; fi
+          docker build --platform linux/amd64 -t "$REGISTRY/herald-api:$TAG" backend
+          docker build --platform linux/amd64 --build-arg FASTAPI_INTERNAL_URL=http://api.herald.internal:8002 \
+            -t "$REGISTRY/herald-web:$TAG" web-v3
+          docker push "$REGISTRY/herald-api:$TAG"
+          docker push "$REGISTRY/herald-web:$TAG"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Apply clinic network
+        run: |
+          set -euo pipefail
+          ACCOUNT=${{ steps.shared.outputs.account }}
+          terraform -chdir="$CLINIC_DIR" init -input=false -backend-config="bucket=herald-terraform-state-$ACCOUNT" -backend-config=../../backend.hcl
+          terraform -chdir="$CLINIC_DIR" apply -input=false -auto-approve -var-file=winslow.tfvars -var "image_tag=sha-${GITHUB_SHA::7}"
+      - name: Fill app keys, prepare database, restart
+        run: |
+          set -euo pipefail
+          out() { terraform -chdir="$CLINIC_DIR" output -json clinic | jq -r ".$1"; }
+          CLUSTER=$(out cluster_name); SUBNETS=$(out 'private_subnet_ids | join(",")'); SG=$(out task_security_group_id)
+          python3 deploy/scripts/fill_secrets.py clinic_winslow_staging --apply
+          deploy/scripts/run_task.sh "$CLUSTER" "$(out db_bootstrap_task_definition)" "$SUBNETS" "$SG"
+          deploy/scripts/run_task.sh "$CLUSTER" "$(out migrate_task_definition)" "$SUBNETS" "$SG"
+          deploy/scripts/run_task.sh "$CLUSTER" "$(out migrate_task_definition)" "$SUBNETS" "$SG" \
+            '["sh","-c","python provision_clinic.py --clinic-id clinic_winslow_staging --name \"Winslow (staging)\" --short-name Winslow --timezone America/New_York --url https://winslow.staging.kindsignals.com --providers apple --operator github-actions --out /tmp/clinics || python provision_clinic.py --clinic-id clinic_winslow_staging --name \"Winslow (staging)\" --short-name Winslow --timezone America/New_York --url https://winslow.staging.kindsignals.com --providers apple --operator github-actions --out /tmp/clinics --update"]'
+          for svc in api scheduler web; do aws ecs update-service --cluster "$CLUSTER" --service "$svc" --force-new-deployment >/dev/null; done
+          aws ecs wait services-stable --cluster "$CLUSTER" --services api scheduler web
+      - name: Check
+        run: |
+          set -euo pipefail
+          curl -fsS https://winslow.staging.kindsignals.com/healthz
+          echo "Deployed sha-${GITHUB_SHA::7} to https://winslow.staging.kindsignals.com" >> "$GITHUB_STEP_SUMMARY"

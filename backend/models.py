@@ -11,7 +11,9 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -50,6 +52,13 @@ class Patient(Base):
     assigned_clinician_id: Mapped[str] = mapped_column(String(64), index=True)
     tags: Mapped[List[str]] = mapped_column(JSONB, default=list)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Individual home BP goal set by a clinician; empty means the clinic default (130/80 unless changed).
+    bp_goal_systolic: Mapped[Optional[int]] = mapped_column(Integer)
+    bp_goal_diastolic: Mapped[Optional[int]] = mapped_column(Integer)
+    preferred_language: Mapped[str] = mapped_column(String(5), default="en")  # en | es: everything said to the patient
+    # enrolled | comparison. Comparison patients are imported for studies only: is_active is false, so they get
+    # no invites, alerts, worklist rows or agent suggestions, but their chart and trends stay viewable.
+    enrollment: Mapped[str] = mapped_column(String(12), default="enrolled", server_default="enrolled")
 
 
 class DailySummary(Base):
@@ -355,6 +364,25 @@ class DigestSubscription(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class StaffMember(Base):
+    """A person on the clinic's staff list. clinician_id is their Cognito sub (or a local id in demo mode)."""
+    __tablename__ = "staff_members"
+    __table_args__ = (UniqueConstraint("clinic_id", "email", name="uq_staff_clinic_email"),
+                      Index("ix_staff_clinician", "clinic_id", "clinician_id"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    clinician_id: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(160))
+    email: Mapped[str] = mapped_column(String(254))
+    phone_e164: Mapped[Optional[str]] = mapped_column(String(16))
+    role: Mapped[str] = mapped_column(String(16))  # admin | clinician | coordinator
+    status: Mapped[str] = mapped_column(String(12), default="invited")  # invited | active | deactivated
+    invited_by: Mapped[str] = mapped_column(String(64))
+    invited_by_name: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class ClinicianNotification(Base):
     """In-app notification shown in the clinician web workspace."""
     __tablename__ = "clinician_notifications"
@@ -367,6 +395,42 @@ class ClinicianNotification(Base):
     link: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Set once browser push has been attempted for this notification (sent, or no device to send to).
+    pushed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class WebPushSubscription(Base):
+    """One browser or installed web app that a staff member allowed to show Herald notifications.
+    The endpoint and keys come from the browser's PushManager; they are not secrets to the push service."""
+    __tablename__ = "web_push_subscriptions"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256 of the endpoint
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_id: Mapped[str] = mapped_column(String(64), index=True)
+    endpoint: Mapped[str] = mapped_column(String(1024))
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(64))
+    user_agent: Mapped[Optional[str]] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class CalendarFeed(Base):
+    """A clinician's Google or Outlook calendar, read through its private iCalendar (ICS) address.
+    The address works like a password, so it is stored encrypted. Events are linked to patients only
+    through an MRN written in the event (matched to patient_external_ids), never by name."""
+    __tablename__ = "calendar_feeds"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_id: Mapped[str] = mapped_column(String(64), index=True)
+    clinician_name: Mapped[str] = mapped_column(String(160))
+    provider: Mapped[str] = mapped_column(String(16))  # google | outlook | ics
+    label: Mapped[str] = mapped_column(String(80))
+    encrypted_url: Mapped[str] = mapped_column(String(4000))
+    url_hint: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_result: Mapped[Dict] = mapped_column(JSONB, default=dict)
 
 
 class BPAlert(Base):
@@ -469,6 +533,7 @@ class ClinicProfile(Base):
     status: Mapped[str] = mapped_column(String(16), default="active")
     bp_alert_config: Mapped[Dict] = mapped_column(JSONB, default=dict)
     enabled_providers: Mapped[List] = mapped_column(JSONB, default=list)
+    enabled_assessments: Mapped[List] = mapped_column(JSONB, default=list)  # library keys; empty = all
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -499,3 +564,385 @@ class RateLimitBucket(Base):
     key: Mapped[str] = mapped_column(String(128), primary_key=True)
     window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
     count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# ---------- care management: tasks, note templates, time log, custom alert rules ----------
+
+class CareTask(Base):
+    """A follow-up the care team owes a patient (call back, recheck BP, review labs), with a due date."""
+    __tablename__ = "care_tasks"
+    __table_args__ = (Index("ix_care_task_open", "clinic_id", "status", "due_on"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[Optional[str]] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[Optional[str]] = mapped_column(String(2000))
+    assignee_id: Mapped[str] = mapped_column(String(64), index=True)
+    assignee_name: Mapped[str] = mapped_column(String(160))
+    due_on: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open | done
+    source: Mapped[str] = mapped_column(String(40), default="manual")  # manual | bp_alert:<id> | rule:<id>
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    completed_by: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+class NoteTemplate(Base):
+    """Reusable note text (visit follow-up, BP coaching, device setup). Team templates are shared clinic-wide."""
+    __tablename__ = "note_templates"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    category: Mapped[Optional[str]] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(160))
+    body: Mapped[str] = mapped_column(String(8000))
+    team_shared: Mapped[bool] = mapped_column(Boolean, default=True)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    author_id: Mapped[str] = mapped_column(String(64))
+    author_name: Mapped[str] = mapped_column(String(160))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class TimeLogEntry(Base):
+    """Minutes of care-team time spent on a patient (review, call, messaging). Kept for the clinic's own
+    records and a future RPM billing option; v1 does not bill CPT codes."""
+    __tablename__ = "time_log_entries"
+    __table_args__ = (Index("ix_time_log_patient", "clinic_id", "patient_id", "logged_on"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    staff_id: Mapped[str] = mapped_column(String(64))
+    staff_name: Mapped[str] = mapped_column(String(160))
+    logged_on: Mapped[date] = mapped_column(Date)
+    minutes: Mapped[int] = mapped_column(Integer)
+    activity: Mapped[str] = mapped_column(String(24))  # data_review | call | message | visit_prep | other
+    note: Mapped[Optional[str]] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AlertRule(Base):
+    """A clinic-defined signal on a daily metric, checked each morning at the 06:30 prepare run.
+    kind: above | below (fixed threshold) or baseline_above_pct | baseline_below_pct (vs the patient's own
+    21-day average). streak_days: how many days in a row the condition must hold."""
+    __tablename__ = "alert_rules"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    metric: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(24))
+    value: Mapped[float] = mapped_column(Float)
+    streak_days: Mapped[int] = mapped_column(Integer, default=1)
+    tag: Mapped[Optional[str]] = mapped_column(String(60))  # only patients with this tag; None = everyone
+    notify_role: Mapped[str] = mapped_column(String(24), default="care_coordinator")
+    create_task: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RuleAlertEvent(Base):
+    """One firing of an AlertRule for one patient on one day: the patient's alert history."""
+    __tablename__ = "rule_alert_events"
+    __table_args__ = (Index("ix_rule_event_patient", "clinic_id", "patient_id", "on_date"),)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    rule_id: Mapped[str] = mapped_column(ForeignKey("alert_rules.id", ondelete="CASCADE"), index=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    on_date: Mapped[date] = mapped_column(Date)
+    value: Mapped[float] = mapped_column(Float)
+    detail: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open | acknowledged
+    acknowledged_by: Mapped[Optional[str]] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+# ---------- assessments (questionnaires) ----------
+
+class AssessmentForm(Base):
+    """A clinic's own questionnaire. Validated instruments (PHQ-9, GAD-7, ...) live in code, in assessments.LIBRARY."""
+    __tablename__ = "assessment_forms"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[Optional[str]] = mapped_column(String(500))
+    questions: Mapped[List] = mapped_column(JSONB)
+    scored: Mapped[bool] = mapped_column(Boolean, default=False)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AssessmentAssignment(Base):
+    """One questionnaire sent to one patient. repeat_every_days re-sends it after each completion."""
+    __tablename__ = "assessment_assignments"
+    __table_args__ = (Index("ix_assess_patient", "clinic_id", "patient_id", "status"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    form_key: Mapped[str] = mapped_column(String(64))  # library key or "custom:<form id>"
+    form_name: Mapped[str] = mapped_column(String(120))
+    due_on: Mapped[date] = mapped_column(Date)
+    repeat_every_days: Mapped[Optional[int]] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), default="assigned")  # assigned | completed | cancelled
+    assigned_by: Mapped[str] = mapped_column(String(64))
+    assigned_by_name: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Filled on completion
+    answers: Mapped[Dict] = mapped_column(JSONB, default=dict)
+    score: Mapped[Optional[float]] = mapped_column(Float)
+    band: Mapped[Optional[str]] = mapped_column(String(60))
+    flags: Mapped[List] = mapped_column(JSONB, default=list)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(64))
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # portal (answered by the patient) | recorded (staff entered a past result) | imported (spreadsheet)
+    source: Mapped[str] = mapped_column(String(20), default="portal")
+    source_note: Mapped[Optional[str]] = mapped_column(String(300))  # e.g. "Paper form at 2026-10 visit"
+    document_id: Mapped[Optional[str]] = mapped_column(String(64))   # scanned form, in patient_documents
+
+
+class PatientDocument(Base):
+    """A file filed in the patient's record (scanned questionnaire, outside report). Stored encrypted."""
+    __tablename__ = "patient_documents"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))  # assessment
+    filename: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(80))
+    encrypted_content: Mapped[bytes] = mapped_column(LargeBinary)
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    uploaded_by: Mapped[str] = mapped_column(String(64))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+# ---------- labs ----------
+
+class LabDocument(Base):
+    """An uploaded lab report (PDF). The file is stored encrypted; extracted values wait as drafts until staff confirm them."""
+    __tablename__ = "lab_documents"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(200))
+    encrypted_content: Mapped[bytes] = mapped_column(LargeBinary)
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    pages: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="needs_review")  # needs_review | reviewed
+    extracted: Mapped[int] = mapped_column(Integer, default=0)
+    lab_name: Mapped[Optional[str]] = mapped_column(String(60))  # Quest Diagnostics, Labcorp, ... when detected
+    uploaded_by: Mapped[str] = mapped_column(String(64))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LabResult(Base):
+    """One lab value. source: ehr (FHIR Observation), pdf (extracted, confirmed by staff) or manual."""
+    __tablename__ = "lab_results"
+    __table_args__ = (Index("ix_lab_patient_code", "clinic_id", "patient_id", "code", "collected_at"),
+                      UniqueConstraint("clinic_id", "source_ref", name="uq_lab_source_ref"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    code: Mapped[str] = mapped_column(String(40))  # LOINC where known
+    name: Mapped[str] = mapped_column(String(120))
+    value: Mapped[Optional[float]] = mapped_column(Float)
+    value_text: Mapped[Optional[str]] = mapped_column(String(120))
+    unit: Mapped[Optional[str]] = mapped_column(String(40))
+    ref_low: Mapped[Optional[float]] = mapped_column(Float)
+    ref_high: Mapped[Optional[float]] = mapped_column(Float)
+    ref_text: Mapped[Optional[str]] = mapped_column(String(80))
+    flag: Mapped[Optional[str]] = mapped_column(String(8))  # L | H | N | A
+    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source: Mapped[str] = mapped_column(String(12))
+    source_ref: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(8), default="final")  # final | draft
+    document_id: Mapped[Optional[str]] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmed_by: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+# ---------- Dexcom continuous glucose ----------
+
+class DexcomConnection(Base):
+    """A patient's Dexcom account, authorized by the patient through Dexcom's OAuth. Tokens are encrypted."""
+    __tablename__ = "dexcom_connections"
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    encrypted_tokens: Mapped[str] = mapped_column(String(4000))
+    access_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active | needs_reconnect | revoked
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    synced_through: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[Optional[str]] = mapped_column(String(200))
+
+
+class GlucoseDaily(Base):
+    """One local day of CGM readings, summarized with the international consensus metrics."""
+    __tablename__ = "glucose_daily"
+    __table_args__ = (UniqueConstraint("patient_id", "day", name="uq_glucose_patient_day"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    readings: Mapped[int] = mapped_column(Integer)
+    mean_mg_dl: Mapped[float] = mapped_column(Float)
+    sd_mg_dl: Mapped[float] = mapped_column(Float)
+    time_in_range_pct: Mapped[float] = mapped_column(Float)     # 70-180 mg/dL
+    time_below_pct: Mapped[float] = mapped_column(Float)        # <70
+    time_very_low_pct: Mapped[float] = mapped_column(Float)     # <54
+    time_above_pct: Mapped[float] = mapped_column(Float)        # >180
+    min_mg_dl: Mapped[float] = mapped_column(Float)
+    max_mg_dl: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(20), default="dexcom")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+# ---------- clinician agent ----------
+
+class ClinicProtocol(Base):
+    """A clinic's own BP treatment protocol, uploaded by an admin. One version is active at a time; older
+    versions are kept so every agent suggestion can show which version it applied."""
+    __tablename__ = "clinic_protocols"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), default="draft")  # draft | active | retired
+    rules: Mapped[Dict] = mapped_column(JSONB, default=dict)  # target, min_valid_days, recheck_days, steps
+    document_id: Mapped[Optional[str]] = mapped_column(String(36))  # the clinic's own written protocol (patient_documents)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_by_name: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    activated_by: Mapped[Optional[str]] = mapped_column(String(64))
+    activated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class TreatmentEvent(Base):
+    """A documented treatment decision: a medication started or changed, or a reason not to change."""
+    __tablename__ = "treatment_events"
+    __table_args__ = (Index("ix_treatment_patient_on", "clinic_id", "patient_id", "on_date"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    on_date: Mapped[date] = mapped_column(Date)
+    kind: Mapped[str] = mapped_column(String(20))  # med_start | med_change | med_stop | no_change_reason | med_list
+    detail: Mapped[str] = mapped_column(String(1000))
+    source: Mapped[str] = mapped_column(String(20), default="staff")  # staff | agent | ehr | import
+    recorded_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AgentSuggestion(Base):
+    """One run of the clinician agent for one patient: what changed, why, the protocol step, the citations
+    and a draft. Nothing reaches the patient or the record until an admin approves it."""
+    __tablename__ = "agent_suggestions"
+    __table_args__ = (Index("ix_agent_clinic_status", "clinic_id", "status"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    trigger: Mapped[str] = mapped_column(String(20))  # morning | staff
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # pending | approved | dismissed | superseded
+    situation: Mapped[str] = mapped_column(String(30))  # protocol condition id, or thin_data / no_protocol / at_target
+    what_changed: Mapped[str] = mapped_column(String(600))
+    why: Mapped[List] = mapped_column(JSONB, default=list)       # [{text, citation}]
+    next_step: Mapped[Dict] = mapped_column(JSONB, default=dict)  # {text, step_id, options, protocol_id, protocol_version}
+    citations: Mapped[List] = mapped_column(JSONB, default=list)  # [{id, kind, label, detail, strength}]
+    draft_kind: Mapped[str] = mapped_column(String(20))           # patient_message | clinic_note | visit_agenda
+    draft_text: Mapped[str] = mapped_column(String(4000))
+    language: Mapped[str] = mapped_column(String(5), default="en")
+    generator: Mapped[str] = mapped_column(String(20), default="rules")  # rules | bedrock
+    grounding: Mapped[Dict] = mapped_column(JSONB, default=dict)
+    final_text: Mapped[Optional[str]] = mapped_column(String(4000))
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    decided_by: Mapped[Optional[str]] = mapped_column(String(64))
+    decided_by_name: Mapped[Optional[str]] = mapped_column(String(160))
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    dismiss_reason: Mapped[Optional[str]] = mapped_column(String(300))
+
+
+class LabFeed(Base):
+    """A direct results interface from a reference lab (Quest, Labcorp, or another lab) for this clinic's
+    account. Messages arrive as HL7 v2 ORU^R01, posted by the clinic's interface engine or dropped in S3."""
+    __tablename__ = "lab_feeds"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64), index=True)
+    lab: Mapped[str] = mapped_column(String(20))  # quest | labcorp | other
+    label: Mapped[str] = mapped_column(String(120))
+    account_number: Mapped[Optional[str]] = mapped_column(String(40))  # the clinic's client account at the lab
+    transport: Mapped[str] = mapped_column(String(12), default="https")  # https | s3
+    s3_prefix: Mapped[Optional[str]] = mapped_column(String(200))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(12), default="active")  # active | paused
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_received_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[Optional[str]] = mapped_column(String(300))
+
+
+class LabFeedMessage(Base):
+    """One HL7 message from a lab feed. Unmatched messages wait for staff to pick the patient (never by name)."""
+    __tablename__ = "lab_feed_messages"
+    __table_args__ = (UniqueConstraint("feed_id", "control_id", name="uq_lab_feed_control"),
+                      Index("ix_lab_feed_msg_status", "clinic_id", "status", "received_at"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    feed_id: Mapped[str] = mapped_column(ForeignKey("lab_feeds.id", ondelete="CASCADE"))
+    control_id: Mapped[str] = mapped_column(String(64))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(12))  # filed | unmatched | error
+    patient_id: Mapped[Optional[str]] = mapped_column(String(64))
+    summary: Mapped[Dict] = mapped_column(JSONB, default=dict)  # lab, collected date, tests, abnormal count; ids for matching
+    content: Mapped[str] = mapped_column(Text)  # the HL7 message, Fernet-encrypted
+    error: Mapped[Optional[str]] = mapped_column(String(300))
+    matched_by: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+# ---------- Herald Commons: the cross-clinic forum (hub tables; only the hub deployment writes these) ----------
+
+class ForumPost(Base):
+    """A post shared between clinics. No patient details: text is screened, and shared studies only carry
+    aggregate numbers with small groups suppressed."""
+    __tablename__ = "forum_posts"
+    __table_args__ = (Index("ix_forum_post_feed", "community", "status", "created_at"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    community: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(12))  # discussion | protocol | study
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    attachment: Mapped[Optional[Dict]] = mapped_column(JSONB)
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    clinic_name: Mapped[str] = mapped_column(String(160))
+    author_id: Mapped[str] = mapped_column(String(64))
+    author_name: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    comment_count: Mapped[int] = mapped_column(Integer, default=0)
+    reports: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(12), default="visible")  # visible | held | removed
+
+
+class ForumComment(Base):
+    __tablename__ = "forum_comments"
+    __table_args__ = (Index("ix_forum_comment_post", "post_id", "created_at"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    post_id: Mapped[str] = mapped_column(ForeignKey("forum_posts.id", ondelete="CASCADE"))
+    parent_id: Mapped[Optional[str]] = mapped_column(String(36))
+    body: Mapped[str] = mapped_column(String(5000))
+    clinic_id: Mapped[str] = mapped_column(String(64))
+    clinic_name: Mapped[str] = mapped_column(String(160))
+    author_id: Mapped[str] = mapped_column(String(64))
+    author_name: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    reports: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(12), default="visible")
+
+
+class ForumVote(Base):
+    __tablename__ = "forum_votes"
+    target_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    voter: Mapped[str] = mapped_column(String(140), primary_key=True)  # clinic_id:author_id
+    value: Mapped[int] = mapped_column(Integer)  # 1 | -1
+    reported: Mapped[bool] = mapped_column(Boolean, default=False)

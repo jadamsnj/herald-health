@@ -23,7 +23,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    command: ["sh", "-c", "python upgrade_v274.py && uvicorn main:app --host 0.0.0.0 --port 8002 --proxy-headers"]
+    command: ["sh", "-c", "python migrate.py && uvicorn main:app --host 0.0.0.0 --port 8002 --proxy-headers"]
   web:
     build:
       context: ./web-v3

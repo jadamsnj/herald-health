@@ -7,8 +7,11 @@ import {
   ReadinessCheck, saveClinicProfile,
 } from "@/lib/herald";
 import { Badge, Button, Card, ClinicShell, Empty, ErrorNote } from "@/components/ui/kit";
+import { AssessmentLibraryAdmin, StaffAdmin } from "@/components/AdminStaff";
+import { ProtocolAdmin } from "@/components/AgentPanel";
+import { LabFeedsAdmin } from "@/components/LabFeedsAdmin";
 
-type Tab = "clinic" | "access" | "security";
+type Tab = "clinic" | "staff" | "assessments" | "protocol" | "labs" | "access" | "security";
 
 const DEVICES = [
   { id: "apple", label: "Apple Watch / Apple Health" }, { id: "whoop", label: "WHOOP" }, { id: "oura", label: "Oura" },
@@ -17,6 +20,8 @@ const DEVICES = [
 ];
 
 const BP_FIELDS: { key: keyof BPAlertSettings; label: string; unit: string; fallback: number; step?: number }[] = [
+  { key: "goal_systolic", label: "Home BP goal for patients, systolic under", unit: "mmHg", fallback: 130 },
+  { key: "goal_diastolic", label: "and diastolic under", unit: "mmHg", fallback: 80 },
   { key: "urgent_systolic", label: "Page on-call at systolic", unit: "mmHg", fallback: 180 },
   { key: "urgent_diastolic", label: "or diastolic", unit: "mmHg", fallback: 120 },
   { key: "elevated_mean_systolic", label: "14-day average flag, systolic", unit: "mmHg", fallback: 130 },
@@ -29,8 +34,12 @@ const BP_FIELDS: { key: keyof BPAlertSettings; label: string; unit: string; fall
 
 export default function AdminPage() {
   const [tab, setTab] = useState<Tab>("clinic");
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab") as Tab | null;
+    if (t && ["clinic", "staff", "assessments", "protocol", "labs", "access", "security"].includes(t)) setTab(t);
+  }, []);
   const tabs: { id: Tab; label: string }[] = [
-    { id: "clinic", label: "Clinic network" }, { id: "access", label: "Access log" }, { id: "security", label: "Security readiness" },
+    { id: "clinic", label: "Clinic network" }, { id: "staff", label: "Staff" }, { id: "assessments", label: "Assessments" }, { id: "protocol", label: "Protocol" }, { id: "labs", label: "Lab feeds" }, { id: "access", label: "Access log" }, { id: "security", label: "Security readiness" },
   ];
   return (
     <ClinicShell title="Clinic administration" subtitle="Branding, devices and alert thresholds for this clinic, plus who accessed patient data.">
@@ -43,6 +52,10 @@ export default function AdminPage() {
         ))}
       </div>
       {tab === "clinic" && <ClinicSettings />}
+      {tab === "staff" && <StaffAdmin />}
+      {tab === "assessments" && <AssessmentLibraryAdmin />}
+      {tab === "protocol" && <ProtocolAdmin />}
+      {tab === "labs" && <LabFeedsAdmin />}
       {tab === "access" && <AccessLog />}
       {tab === "security" && <Security />}
     </ClinicShell>

@@ -6,6 +6,7 @@ Schedule sources, all EHR-neutral:
 - FHIR R4 pull: SMART Backend Services (signed JWT client assertion) against the clinic's FHIR server,
   run by /api/v1/jobs/sync-schedule and by the morning pipeline.
 - CSV export from a front desk or calendar.
+- Google or Outlook calendar, read through its private iCalendar address (calendar_feeds.py).
 
 Patients and practitioners are matched through explicit external-id links. Nothing is matched by name.
 The prep brief shows missing data as missing. It never fills a gap with "stable"."""
@@ -27,7 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models import (BPAlert, ClinicAppointment, DailySummary, DailyTriageScore, DeviceConnection, Patient,
+from models import (BPAlert, CareTask, ClinicAppointment, DailySummary, DailyTriageScore, DeviceConnection, Patient,
                     PatientDailyCheckIn, PatientExternalId, SpotObservation, StaffExternalId, get_db)
 from workspace_auth import clinic_id, require_operator
 
@@ -108,14 +109,18 @@ def parse_fhir_appointment(resource: dict) -> ParsedVisit:
                        room_label=(room or None) and room[:40])
 
 
-async def store_visit(db, clinic: str, system: str, visit: ParsedVisit, source: str):
+async def store_visit(db, clinic: str, system: str, visit: ParsedVisit, source: str,
+                      clinician: Optional[tuple] = None):
+    """clinician=(id, name) pins the visit to a clinician, e.g. the owner of the calendar it came from."""
     patient_id = await db.scalar(select(PatientExternalId.patient_id).where(
         PatientExternalId.clinic_id == clinic, PatientExternalId.system == system,
         PatientExternalId.value == visit.patient_ref))
     if not patient_id:
         return {"appointment_id": visit.appointment_id, "status": "unmatched_patient", "patient_ref": visit.patient_ref}
-    clinician_id = None
-    if visit.practitioner_ref:
+    clinician_id = clinician[0] if clinician else None
+    if clinician:
+        visit = visit.model_copy(update={"practitioner_name": visit.practitioner_name or clinician[1]})
+    elif visit.practitioner_ref:
         clinician_id = await db.scalar(select(StaffExternalId.clinician_id).where(
             StaffExternalId.clinic_id == clinic, StaffExternalId.system == system,
             StaffExternalId.value == visit.practitioner_ref))
@@ -239,11 +244,15 @@ async def pull_schedule(db, clinic: str, first_day: date, days: int = 2):
 
 @router.post("/api/v1/jobs/sync-schedule")
 async def sync_schedule_job(db: AsyncSession = Depends(get_db)):
+    from calendar_feeds import sync_clinic_calendars
+    today = datetime.now(_zone()).date()
+    calendars = await sync_clinic_calendars(db, clinic_id(), today, days=2)
     try:
-        today = datetime.now(_zone()).date()
-        return await pull_schedule(db, clinic_id(), today, days=2)
+        async with db.begin_nested():
+            ehr = await pull_schedule(db, clinic_id(), today, days=2)
     except (httpx.HTTPError, KeyError, ValueError, OSError) as error:
         raise HTTPException(502, "The EHR schedule could not be retrieved. Retry later.") from error
+    return {**ehr, "calendars": calendars}
 
 
 # ---------- visit prep brief ----------
@@ -281,7 +290,47 @@ async def prep_brief(db, patient: Patient, visit_date: date):
         o = bp[0].observation
         bp_block["latest"] = {"systolic": o["systolic"], "diastolic": o["diastolic"],
                               "measured_at": bp[0].measured_at.isoformat(), "source": o.get("source", {}).get("provider")}
+    # Lead with the 7-day home average, the change since the last visit, and open follow-ups.
+    week = [r for r in bp if r.measured_at >= day_end - timedelta(days=7)]
+    bp_block["average_7d"] = None if not week else {
+        "systolic": round(mean(r.observation["systolic"] for r in week)),
+        "diastolic": round(mean(r.observation["diastolic"] for r in week)),
+        "days": len({r.measured_at.astimezone(zone).date() for r in week})}
+    last_visit = await db.scalar(select(ClinicAppointment).where(
+        ClinicAppointment.patient_id == patient.id, ClinicAppointment.fhir_status != "cancelled",
+        ClinicAppointment.scheduled_start_utc < datetime.combine(visit_date, time.min, zone))
+        .order_by(ClinicAppointment.scheduled_start_utc.desc()).limit(1))
+    bp_block["since_last_visit"] = None
+    if last_visit:
+        before = (await db.scalars(select(SpotObservation).where(
+            SpotObservation.patient_id == patient.id, SpotObservation.clinic_id == patient.clinic_id,
+            SpotObservation.measured_at >= last_visit.scheduled_start_utc - timedelta(days=7),
+            SpotObservation.measured_at < last_visit.scheduled_start_utc))).all()
+        before = [r.observation["systolic"] for r in before if r.observation.get("kind") == "blood_pressure"]
+        bp_block["since_last_visit"] = {
+            "last_visit": last_visit.scheduled_start_utc.astimezone(zone).date().isoformat(),
+            "systolic_then": round(mean(before)) if before else None,
+            "systolic_change": (bp_block["average_7d"]["systolic"] - round(mean(before)))
+            if before and bp_block["average_7d"] else None}
+    followups = (await db.scalars(select(CareTask).where(CareTask.patient_id == patient.id, CareTask.status == "open")
+                                  .order_by(CareTask.due_on))).all()
+    from preventive_metrics import bp_goal_for
+    from models import AgentSuggestion
+    goal = (await bp_goal_for(db, patient.clinic_id, [patient]))[patient.id]
     talking_points = []
+    if bp_block["average_7d"]:
+        a = bp_block["average_7d"]
+        talking_points.append(f"7-day home average {a['systolic']}/{a['diastolic']} on {a['days']} days "
+                              f"({'under' if a['systolic'] < goal[0] and a['diastolic'] < goal[1] else 'above'} the {goal[0]}/{goal[1]} goal).")
+    # The agent's open (or recently approved) next step goes on the brief, so the visit can close it.
+    agent = await db.scalar(select(AgentSuggestion).where(
+        AgentSuggestion.clinic_id == patient.clinic_id, AgentSuggestion.patient_id == patient.id,
+        AgentSuggestion.status.in_(("pending", "approved")),
+        AgentSuggestion.created_at >= datetime.combine(visit_date - timedelta(days=30), time.min, zone))
+        .order_by(AgentSuggestion.created_at.desc()).limit(1))
+    for task in followups:
+        overdue = (visit_date - task.due_on).days
+        talking_points.append(f"Open follow-up: {task.title}" + (f" ({overdue} days overdue)." if overdue > 0 else "."))
     for alert in alerts:
         if alert.kind == "urgent":
             talking_points.append(f"Very high reading {alert.details.get('systolic'):g}/{alert.details.get('diastolic'):g} "
@@ -307,9 +356,13 @@ async def prep_brief(db, patient: Patient, visit_date: date):
         "triage": None if not triage else {"tier": triage.tier, "summary_date": triage.summary_date.isoformat(),
                                            "headline": triage.headline_summary, "priority_score": triage.priority_score},
         "open_alerts": [{"id": a.id, "kind": a.kind, "opened_at": a.opened_at.isoformat()} for a in alerts],
+        "open_followups": [{"id": t.id, "title": t.title, "due_on": t.due_on.isoformat()} for t in followups],
         "latest_checkin": None if not checkin else {"date": checkin.log_date.isoformat(), "symptoms": checkin.symptoms,
                                                     "note": checkin.free_text_note},
         "talking_points": talking_points,
+        "agent": None if not agent else {"id": agent.id, "status": agent.status, "what_changed": agent.what_changed,
+                                         "next_step": agent.next_step.get("text"), "step_id": agent.next_step.get("step_id"),
+                                         "options": agent.next_step.get("options", [])},
         "disclaimer": "Summary of patient-reported and device data for clinician review. Not a diagnosis.",
     }
 

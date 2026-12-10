@@ -149,6 +149,11 @@ class AppleWatchEndToEndTests(unittest.IsolatedAsyncioTestCase):
                                         json={"provider": "apple", "code": code, "include_companion_token": True})
         self.assertEqual(paired.status_code, 200, paired.text)
         self.assertIn("companionToken", paired.json())
+        companion = {"Authorization": "Bearer " + paired.json()["companionToken"]}
+        check = (await self.clinic.get(f"/api/v1/doctor/patients/{patient_id}/device-check?sources=apple,cuff")).json()
+        status = {s["key"]: s["status"] for s in check["steps"]}
+        self.assertEqual((status["consent"], status["apple_pair"], status["apple_data"], status["cuff_data"]),
+                         ("pass", "pass", "waiting", "waiting"))  # paired is not delivered
 
         # HealthKit permission granted; the SDK registers the connection and backfills 21 days.
         self.connected = True
@@ -210,3 +215,16 @@ class AppleWatchEndToEndTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mine["recovery"][-1]["source"], "ow:apple")
         answer = (await self.browser.post("/api/v1/patient/assistant", json={"question": "Is my pressure ok?"})).json()
         self.assertIn("911", answer["answer"])
+
+        # Real-device test page: a Bluetooth cuff reading through the Companion, then every step passes.
+        cuff = {"event_id": "ble:cuff-1:x", "kind": "blood_pressure", "measured_at": datetime.now(timezone.utc).isoformat(),
+                "unit": "mmHg", "systolic": 132.0, "diastolic": 84.0, "quality": "ok",
+                "source": {"provider": "winslow_ble_cuff", "writer": "herald_companion", "device_model": "Omron BP7350",
+                           "device_id": "cuff-1", "device_type": "blood_pressure_monitor"}}
+        sent = await self.iphone.post("/api/v1/mobile/spot-observations", json=cuff, headers=companion)
+        self.assertEqual(sent.status_code, 200, sent.text)
+        phone = (await self.iphone.get("/api/v1/mobile/status", headers=companion)).json()
+        self.assertGreaterEqual(phone["health_days_21"], 20)
+        self.assertIsNotNone(phone["blood_pressure_received_at"])
+        check = (await self.clinic.get(f"/api/v1/doctor/patients/{patient_id}/device-check?sources=apple,cuff")).json()
+        self.assertTrue(check["all_passed"], [s for s in check["steps"] if s["status"] != "pass"])

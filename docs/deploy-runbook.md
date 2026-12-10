@@ -58,11 +58,13 @@ is the default in settings).
 2. **Secrets.** Create each `herald/<clinic_id>/<NAME>` secret listed at the bottom of `clinic.env`
    in Secrets Manager, using the generation hint next to it. Rotate the database password and the
    session secret every 90 days.
-3. **Infrastructure.** Create the RDS instance, ECS services, ALB, Route 53 record and ACM
-   certificate from section 1. Fill the Cognito and Open Wearables placeholders in `clinic.env`.
-4. **Database and clinic record.** Run once as an ECS task with the clinic's settings:
-   `python provision_clinic.py <same arguments without --env-only>`. It creates every table and the
-   clinic's profile row. Re-running it refuses to overwrite; use `--update` to change the clinic.
+3. **Infrastructure.** Apply the Terraform stack for the clinic: copy `deploy/terraform/clinics/example`
+   to `clinics/<clinic_id>/` and follow [deploy/terraform/README.md](../deploy/terraform/README.md).
+   It builds everything in section 1, creates the empty secrets, and fills the Cognito settings itself.
+4. **Database and clinic record.** Run the `migrate` task once, then run as an ECS task with the
+   clinic's settings: `python provision_clinic.py <same arguments without --env-only>`. It brings the
+   schema to the latest Alembic revision and creates the clinic's profile row. Re-running it refuses to
+   overwrite; use `--update` to change the clinic.
 5. **Consent document.** Put the clinic's reviewed authorization text at `WINSLOW_CONSENT_FILE`.
    Changing the text makes patients consent again.
 6. **Open Wearables.** Point its webhook at the clinic's API, copy the signing secret into
@@ -85,13 +87,15 @@ is the default in settings).
 1. CI must be green on the pull request (backend tests on PostgreSQL, Companion tests, web build,
    image build and health check).
 2. Take an RDS snapshot.
-3. Run `python upgrade_v274.py` as a one-off task with the new image. It is idempotent and only adds
-   tables and columns.
+3. Run the `migrate` task (`python migrate.py`, Alembic) with the new image and wait for it to exit 0.
+   A database made before Alembic is adopted on its first run: missing tables and columns are added
+   and nothing existing is changed. `python migrate.py --check` reports any difference between the
+   database and the code.
 4. Update the ECS services to the new image tag. The ALB drains old tasks.
 5. Check `/healthz`, sign in, and open the Admin security readiness tab.
 
-Rollback: redeploy the previous image tag. Schema changes so far are additive, so the old code runs
-against the new schema. Restore the snapshot only if data was damaged.
+Rollback: redeploy the previous image tag. Keep each migration additive (add, never rename or drop, in
+the same release that stops using a column) so the old code runs against the new schema. Restore the snapshot only if data was damaged.
 
 ## 5. Operations
 

@@ -72,6 +72,10 @@ async def run_pipeline(db, target_date, phase):
         if changed_day == target_date:
             scoring = scored
     bp_trends = await evaluate_trends(db, clinic, target_date) if phase == "prepare" else None
+    rule_alerts = None
+    if phase == "prepare":
+        from care_management import evaluate_rules
+        rule_alerts = await evaluate_rules(db, clinic, target_date)
     schedule = None
     if phase == "prepare" and fhir_configured():
         try:
@@ -79,6 +83,27 @@ async def run_pipeline(db, target_date, phase):
                 schedule = await pull_schedule(db, clinic, target_date, days=2)
         except Exception as error:  # EHR outages must not block the worklist
             failures.append({"stage": "schedule", "code": type(error).__name__})
+    labs = None
+    if phase == "prepare" and fhir_configured():
+        try:
+            from labs import pull_labs
+            async with db.begin_nested():
+                labs = await pull_labs(db, clinic, since_days=30)
+        except Exception as error:  # EHR outages must not block the worklist
+            failures.append({"stage": "labs", "code": type(error).__name__})
+    agent = None
+    if phase == "prepare":
+        from clinician_agent import morning_run
+        try:
+            async with db.begin_nested():
+                agent = await morning_run(db, clinic)
+        except Exception as error:  # the agent must never block the worklist
+            failures.append({"stage": "agent", "code": type(error).__name__})
+    calendars = None
+    if phase == "prepare":
+        from calendar_feeds import sync_clinic_calendars
+        calendars = await sync_clinic_calendars(db, clinic, target_date, days=2)
+        failures.extend({"stage": "calendar", "calendar_id": f["calendar_id"]} for f in calendars["failed"])
     summaries = 0
     # Run after reconciliation, so summaries use current measurements and patient check-ins.
     if os.getenv("WINSLOW_PREGENERATE_SUMMARIES") == "true":
@@ -103,8 +128,10 @@ async def run_pipeline(db, target_date, phase):
         notifications = sent["web"]
         deliveries = sent["email"] + sent["sms"]
         failures.extend(f for f in sent["failures"] if f.get("code") != "DISABLED")
+        from care_management import notify_due_tasks
+        await notify_due_tasks(db, clinic, target_date)
     result = {"status": "partial" if failures else "completed", "date": target_date.isoformat(), "phase": phase,
-              "wearable_patients_synced": synced, "summaries_prepared": summaries, "deliveries_queued": deliveries, "notifications_created": notifications, "bp_trends": bp_trends, "schedule": schedule,
+              "wearable_patients_synced": synced, "summaries_prepared": summaries, "deliveries_queued": deliveries, "notifications_created": notifications, "bp_trends": bp_trends, "rule_alerts": rule_alerts, "schedule": schedule, "calendars": calendars, "labs": labs, "agent": agent,
               "delivery_enabled": delivery_enabled(), "failures": failures, **scoring}
     # JSONB stores dates as strings, not native dates.
     result["summary_date"] = target_date.isoformat()
@@ -121,9 +148,16 @@ async def job(payload: PipelineRequest, db: AsyncSession = Depends(get_db)):
     return JSONResponse(result, status_code=503 if result["status"] == "partial" else 200)
 
 
+async def dispatch_all():
+    """Email/text outbox plus browser push for new in-app notifications."""
+    from web_push import dispatch_web_push
+    result = await dispatch()
+    return {**result, "web_push": await dispatch_web_push()}
+
+
 @router.post("/api/v1/jobs/dispatch-deliveries")
 async def dispatch_job():
-    return await dispatch()
+    return await dispatch_all()
 
 
 class PreferredProvider(BaseModel):
@@ -176,7 +210,7 @@ async def operations(request: Request, db: AsyncSession = Depends(get_db)):
 async def scheduled(phase):
     async with SessionLocal.begin() as db:
         await run_pipeline(db, local_today(), phase)
-    await dispatch()
+    await dispatch_all()
 
 
 @asynccontextmanager
@@ -195,7 +229,13 @@ async def lifespan(app):
         scheduler = AsyncIOScheduler(timezone=ZoneInfo(os.getenv("WINSLOW_TIMEZONE", "America/New_York")))
         for phase, hour, minute in (("prepare", 6, 30), ("digest", 7, 0), ("catchup", 8, 30)):
             scheduler.add_job(scheduled, "cron", args=[phase], hour=hour, minute=minute, id=phase, coalesce=True, max_instances=1, misfire_grace_time=3600)
-        scheduler.add_job(dispatch, "interval", seconds=60, id="outbox", coalesce=True, max_instances=1)
+        scheduler.add_job(dispatch_all, "interval", seconds=30, id="outbox", coalesce=True, max_instances=1)
+        from dexcom import configured as dexcom_configured, scheduled_sync as dexcom_sync
+        if os.getenv("LAB_FEED_BUCKET"):
+            from lab_feeds import scheduled_poll
+            scheduler.add_job(scheduled_poll, "interval", minutes=15, id="lab-feeds", coalesce=True, max_instances=1)
+        if dexcom_configured():
+            scheduler.add_job(dexcom_sync, "interval", minutes=60, id="dexcom", coalesce=True, max_instances=1)
         scheduler.start()
     yield
     if scheduler:

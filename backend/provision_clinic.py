@@ -82,10 +82,8 @@ async def main(argv=None):
 
     if not args.env_only:
         from clinic_admin import provision
-        from models import Base, SessionLocal, engine
-        from upgrade_v274 import upgrade
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+        from migrate import upgrade
+        from models import SessionLocal
         await upgrade()
         try:
             async with SessionLocal.begin() as db:

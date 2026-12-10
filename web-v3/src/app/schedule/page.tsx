@@ -65,6 +65,8 @@ export default function SchedulePage() {
 function VisitRow({ visit, expanded, onToggle }: { visit: ScheduledVisit; expanded: boolean; onToggle: () => void }) {
   const p = visit.prep;
   const avg = p.blood_pressure.average_14d;
+  const a7 = p.blood_pressure.average_7d;
+  const since = p.blood_pressure.since_last_visit;
   return (
     <Card>
       <button type="button" onClick={onToggle} className="flex w-full items-center gap-4 px-4 py-3 text-left">
@@ -78,7 +80,7 @@ function VisitRow({ visit, expanded, onToggle }: { visit: ScheduledVisit; expand
         </div>
         <div className="hidden items-center gap-2 sm:flex">
           {p.open_alerts.length > 0 && <Badge tone="rose">{p.open_alerts.length} open alert{p.open_alerts.length > 1 ? "s" : ""}</Badge>}
-          <Badge tone={bpTone(avg?.systolic, avg?.diastolic)}>{avg ? `BP ${avg.systolic}/${avg.diastolic}` : "No home BP"}</Badge>
+          <Badge tone={bpTone((a7 || avg)?.systolic, (a7 || avg)?.diastolic)}>{a7 ? `7-day BP ${a7.systolic}/${a7.diastolic}` : avg ? `14-day BP ${avg.systolic}/${avg.diastolic}` : "No home BP"}</Badge>
           <Badge tone={tierTone(p.triage?.tier)}>{tierLabel(p.triage?.tier)}</Badge>
         </div>
         {expanded ? <ChevronDown className="h-5 w-5 text-slate-400" /> : <ChevronRight className="h-5 w-5 text-slate-400" />}
@@ -86,14 +88,16 @@ function VisitRow({ visit, expanded, onToggle }: { visit: ScheduledVisit; expand
       {expanded && (
         <div className="border-t border-silver-200 px-4 py-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="Home BP, 14-day avg" value={avg ? `${avg.systolic}/${avg.diastolic}` : "—"}
-              hint={`${p.blood_pressure.readings_14d} readings on ${p.blood_pressure.days_with_readings_14d} days`} tone={bpTone(avg?.systolic, avg?.diastolic)} />
+            <Stat label="Home BP, 7-day avg (goal <130/80)" value={a7 ? `${a7.systolic}/${a7.diastolic}` : "No readings"}
+              hint={a7 ? `${a7.days} of 7 days${since?.systolic_change != null ? ` · ${since.systolic_change > 0 ? "+" : ""}${since.systolic_change} systolic since ${fmtDay(since.last_visit)} visit` : ""}` : `14-day: ${avg ? `${avg.systolic}/${avg.diastolic}` : "none"}`}
+              tone={a7 ? bpTone(a7.systolic, a7.diastolic) : "amber"} />
             <Stat label="Latest BP" value={p.blood_pressure.latest ? `${p.blood_pressure.latest.systolic}/${p.blood_pressure.latest.diastolic}` : "—"}
               hint={p.blood_pressure.latest ? `${fmtDay(p.blood_pressure.latest.measured_at)}${p.blood_pressure.latest.source ? ` · ${p.blood_pressure.latest.source}` : ""}` : "No reading"}
               tone={bpTone(p.blood_pressure.latest?.systolic, p.blood_pressure.latest?.diastolic)} />
+            <Stat label="Open follow-ups" value={(p.open_followups || []).length || "None"} tone={(p.open_followups || []).length ? "amber" : undefined}
+              hint={(p.open_followups || [])[0]?.title} />
             <Stat label="Weight" value={p.weight.latest ? `${p.weight.latest.weight} ${p.weight.latest.unit}` : "—"}
               hint={p.weight.latest ? fmtDay(p.weight.latest.measured_at) : "No reading"} />
-            <Stat label="Wearable days, 21d" value={p.wearable.synced_days_21d} hint={p.triage ? `Triage ${tierLabel(p.triage.tier)}` : "Not scored"} />
           </div>
           <div className="mt-4 grid gap-4 lg:grid-cols-3">
             <div className="lg:col-span-2">
@@ -102,6 +106,14 @@ function VisitRow({ visit, expanded, onToggle }: { visit: ScheduledVisit; expand
                 <ul className="mt-1 space-y-1.5">
                   {p.talking_points.map((t) => <li key={t} className="flex gap-2 text-sm text-slate-800"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-sapphire-600" />{t}</li>)}
                 </ul>
+              )}
+              {p.agent && (
+                <div className="mt-3 rounded-lg border border-sapphire-100 bg-sapphire-50/60 p-3 text-sm">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-sapphire-800">Next step from your protocol {p.agent.status === "pending" ? "(not yet decided)" : "(approved)"}</p>
+                  <p className="text-slate-900">{p.agent.next_step}</p>
+                  {p.agent.options.length > 0 && <p className="text-slate-600">Options: {p.agent.options.join("; ")}</p>}
+                  <Link href={`/patient?id=${encodeURIComponent(p.patient.patient_id)}&tab=next`} className="text-xs font-medium text-sapphire-700 underline">Open the full reasoning and draft</Link>
+                </div>
               )}
               {p.triage && <p className="mt-3 text-sm text-slate-600"><span className="font-medium text-slate-800">Wearable trend:</span> {p.triage.headline}</p>}
               {p.latest_checkin?.note && <p className="mt-2 text-sm text-slate-600"><span className="font-medium text-slate-800">Patient note ({fmtDay(p.latest_checkin.date)}):</span> {p.latest_checkin.note}</p>}

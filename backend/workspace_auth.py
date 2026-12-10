@@ -71,20 +71,24 @@ def validate_id_token(token):
     return {"clinic_id": clinic_id(), "clinician_id": claims["sub"], "name": claims.get("name", "Clinician"), "role": role}
 
 
+# Patient-session routes with ids in the path; each checks the patient cookie itself.
+PATIENT_PREFIXES = ("/api/v1/patient/assessments", "/api/v1/patient/my-labs", "/api/v1/patient/dexcom")
 PUBLIC = {"/connect", "/check-in", "/api/v1/onboarding/exchange", "/api/v1/patient/session",
           "/api/v1/patient/consent", "/api/v1/patient/providers", "/api/v1/patient/refresh-connections", "/api/v1/patient/import-history", "/api/v1/patient/device-link", "/api/v1/patient/mobile-pairing", "/api/v1/mobile/exchange",
           "/api/v1/patient/check-in", "/api/v1/patient/revoke", "/api/v1/webhooks/open-wearables",
-          "/api/v1/mobile/spot-observations", "/api/v1/mobile/band/daily-summary",
-          "/api/v1/patient/my-data", "/api/v1/patient/notes", "/api/v1/patient/messages", "/api/v1/patient/assistant",
-          "/api/v1/portal/sign-in-link", "/api/v1/clinic/branding", "/healthz"}
+          "/api/v1/mobile/spot-observations", "/api/v1/mobile/status", "/api/v1/mobile/band/daily-summary",
+          "/api/v1/patient/my-data", "/api/v1/patient/language", "/api/v1/patient/notes", "/api/v1/patient/messages", "/api/v1/patient/assistant",
+          "/api/v1/portal/sign-in-link", "/api/v1/clinic/branding", "/healthz", "/api/v1/dexcom/callback"}
 
 
 async def auth_middleware(request, call_next):
     path = request.url.path
     try:
-        if path in PUBLIC or path.startswith(("/assets/", "/auth/")):
+        if path in PUBLIC or path.startswith(("/assets/", "/auth/")) or path.startswith(PATIENT_PREFIXES) \
+                or (path.startswith("/api/v1/lab-feeds/") and path.endswith("/messages")) \
+                or path.startswith("/api/v1/forum-hub/"):  # feed token / clinic key checked in their handlers
             response = await call_next(request)
-        elif path in {"/api/v1/jobs/run-daily-pipeline", "/api/v1/jobs/dispatch-deliveries", "/api/v1/jobs/sync-schedule"}:
+        elif path in {"/api/v1/jobs/run-daily-pipeline", "/api/v1/jobs/dispatch-deliveries", "/api/v1/jobs/sync-schedule", "/api/v1/jobs/sync-labs", "/api/v1/jobs/sync-dexcom", "/api/v1/jobs/poll-lab-feeds"}:
             expected = os.getenv("WINSLOW_JOB_TOKEN", "")
             if len(expected) < 32 or not hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + expected):
                 raise HTTPException(401, "A valid pipeline job token is required.")
@@ -102,6 +106,9 @@ async def auth_middleware(request, call_next):
                     request.state.staff = await asyncio.to_thread(validate_id_token, token)
                 except (jwt.PyJWTError, ValueError, KeyError) as error:
                     raise HTTPException(401, "Your clinic session is invalid or expired. Sign in again.") from error
+                from staff import is_deactivated
+                if await is_deactivated(request.state.staff["clinician_id"]):
+                    raise HTTPException(401, "Your access to this clinic workspace has been turned off.")
                 check_origin(request)
                 # This deployment serves one clinic. Reject caller-controlled tenant/author overrides.
                 values = dict(request.query_params)
@@ -165,9 +172,13 @@ async def callback(request: Request, code: str = "", state: str = ""):
             result = await client.post(cognito_domain() + "/oauth2/token", data={"grant_type": "authorization_code", "client_id": os.environ["COGNITO_CLIENT_ID"], "code": code, "code_verifier": flow["verifier"], "redirect_uri": public_url() + "/auth/callback"})
             result.raise_for_status()
             token = result.json()["id_token"]
-        await asyncio.to_thread(validate_id_token, token)
+        signed_in = await asyncio.to_thread(validate_id_token, token)
     except (BadSignature, ValueError, KeyError, httpx.HTTPError, jwt.PyJWTError) as error:
         raise HTTPException(401, "Sign-in could not be completed. Start again at /auth/login.") from error
+    from staff import is_deactivated, mark_signed_in
+    if await is_deactivated(signed_in["clinician_id"]):
+        raise HTTPException(401, "Your access to this clinic workspace has been turned off.")
+    await mark_signed_in(signed_in["clinician_id"])
     response = RedirectResponse("/", status_code=303)
     response.set_cookie("winslow_staff", token, max_age=3600, httponly=True, secure=True, samesite="lax")
     response.delete_cookie("winslow_flow", path="/auth")

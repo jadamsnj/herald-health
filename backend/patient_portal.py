@@ -19,6 +19,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from preventive_metrics import bp_goal_for
+from patient_language import ASSISTANT_LANGUAGE, LANGUAGES, lang_of, t
 from models import (BPAlert, ClinicianNotification, ClinicNote, DailySummary, DigestSubscription, Patient,
                     PatientInvitation, PortalMessage, SpotObservation, WearableEnrollment, get_db)
 from patient_access import PatientDB, patient_session, token_hash
@@ -79,7 +81,60 @@ async def patient_data(db, patient: Patient, days: int = 30):
         if any(d.rhr_bpm is not None for d in baseline) else None,
     }
     return {"days": days, "through": today.isoformat(), "summary": summary, "blood_pressure": bp,
-            "weight": weight, "recovery": recovery}
+            "weight": weight, "recovery": recovery,
+            "home": home_card(bp, today, (await bp_goal_for(db, patient.clinic_id, [patient]))[patient.id], lang_of(patient)),
+            "language": lang_of(patient)}
+
+
+def home_card(bp, today, goal=(130, 80), lang="en"):
+    """The portal's first screen: one number (this week's BP average), the goal, one next step, and
+    progress in days. Plain words, written for a 6th-grade reading level."""
+    week_start = (today - timedelta(days=6)).isoformat()
+    week = [r for r in bp if r["measured_at"][:10] >= week_start]
+    days_done = len({r["measured_at"][:10] for r in week})
+    measured_today = any(r["measured_at"][:10] == today.isoformat() for r in bp)
+    average = None if not week else {"systolic": round(mean(r["systolic"] for r in week)),
+                                     "diastolic": round(mean(r["diastolic"] for r in week))}
+    at_goal = None if not average else average["systolic"] < goal[0] and average["diastolic"] < goal[1]
+    very_high = [r for r in week if r["systolic"] >= 180 or r["diastolic"] >= 120]
+    if not bp:
+        step = t(lang, "home.first")
+    elif not measured_today:
+        step = t(lang, "home.today")
+    elif days_done < 7:
+        step = t(lang, "home.tomorrow")
+    else:
+        step = t(lang, "home.full_week")
+    if not average:
+        status = t(lang, "home.none")
+    elif at_goal:
+        status = t(lang, "home.at_goal")
+    else:
+        status = t(lang, "home.above")
+    notice = t(lang, "home.very_high") if very_high else None
+    return {"week_average": average, "goal": {"systolic": goal[0], "diastolic": goal[1]}, "at_goal": at_goal,
+            "days_measured": days_done, "days_in_week": 7, "status": status, "next_step": step, "alert_notice": notice}
+
+
+class LanguageIn(BaseModel):
+    language: str = Field(pattern="^(en|es)$")
+
+
+@router.put("/api/v1/patient/language")
+async def set_my_language(payload: LanguageIn, db: PatientDB, patient=Depends(patient_session)):
+    """The patient picks English or Spanish for the portal, texts and questionnaires."""
+    patient.preferred_language = payload.language
+    return {"language": payload.language}
+
+
+@router.put("/api/v1/doctor/patients/{patient_id}/language")
+async def set_patient_language(patient_id: str, payload: LanguageIn, request: Request, db: AsyncSession = Depends(get_db)):
+    staff = require_operator(request)
+    patient = await db.scalar(select(Patient).where(Patient.id == patient_id, Patient.clinic_id == staff["clinic_id"]))
+    if not patient:
+        raise HTTPException(404, "Patient not found in this clinic.")
+    patient.preferred_language = payload.language
+    return {"patient_id": patient_id, "language": payload.language, "label": LANGUAGES[payload.language]}
 
 
 @router.get("/api/v1/patient/my-data")
@@ -169,7 +224,7 @@ async def patient_thread(db: PatientDB, patient=Depends(patient_session)):
     await db.execute(update(PortalMessage).where(PortalMessage.patient_id == patient.id,
                                                  PortalMessage.author_type == "staff",
                                                  PortalMessage.read_by_patient_at.is_(None)).values(read_by_patient_at=_now()))
-    return {"messages": [_message(m) for m in rows], "notice": "Messages are read during clinic hours. For emergencies call 911."}
+    return {"messages": [_message(m) for m in rows], "notice": t(lang_of(patient), "messages.notice")}
 
 
 @router.post("/api/v1/patient/messages", status_code=201)
@@ -296,9 +351,10 @@ async def ask_assistant(payload: AskIn, db: PatientDB, patient=Depends(patient_s
                      "You've reached today's limit for questions. Message your care team, or try again tomorrow.")
     data = await patient_data(db, patient, 30)
     prompt = f"Patient question: {payload.question}\n\nJSON:\n{json.dumps(_deidentified(data), default=str)}"
-    answer = await asyncio.to_thread(_converse, ASSISTANT_SYSTEM, prompt)
+    system = ASSISTANT_SYSTEM + ("\n" + ASSISTANT_LANGUAGE[lang_of(patient)] if lang_of(patient) in ASSISTANT_LANGUAGE else "")
+    answer = await asyncio.to_thread(_converse, system, prompt)
     return {"answer": answer or offline_explanation(data), "source": "bedrock" if answer else "offline",
-            "disclaimer": DISCLAIMER}
+            "disclaimer": t(lang_of(patient), "assistant.disclaimer")}
 
 
 @router.post("/api/v1/doctor/patients/{patient_id}/messages/draft")
@@ -348,6 +404,6 @@ async def sign_in_link(payload: SignInRequest, request: Request, db: PatientDB):
             expiry = _now() + timedelta(minutes=15)
             db.add(PatientInvitation(token_hash=token_hash(token), patient_id=patient.id, expires_at=expiry))
             await enqueue(db, "signin:" + token_hash(token), "sms", patient.phone_e164, "Herald Health sign-in",
-                          "Your Herald Health sign-in link (expires in 15 minutes): " + public_url() + "/portal#token=" + token,
+                          t(lang_of(patient), "sms.signin", link=public_url() + "/portal#token=" + token),
                           expires_at=expiry)
     return {"status": "If this number belongs to an enrolled patient, a sign-in link is on its way."}

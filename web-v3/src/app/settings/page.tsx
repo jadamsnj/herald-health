@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import { Save } from "lucide-react";
 import { Channel, DigestSettings, getDigestSettings, saveDigestSettings, StaffRole } from "@/lib/herald";
 import { Button, Card, ClinicShell, ErrorNote } from "@/components/ui/kit";
+import { BrowserPushCard } from "@/components/BrowserPushCard";
+import { CalendarFeedsCard } from "@/components/CalendarFeedsCard";
 
 const ROLES: { id: StaffRole; label: string; help: string }[] = [
   { id: "clinician", label: "Clinician", help: "Gets the 7 AM worklist." },
@@ -11,7 +13,7 @@ const ROLES: { id: StaffRole; label: string; help: string }[] = [
   { id: "on_call", label: "On call", help: "Paged for very high readings and first to see new patient messages." },
 ];
 const CHANNELS: { id: Channel; label: string }[] = [
-  { id: "web", label: "In the app" }, { id: "email", label: "Email" }, { id: "sms", label: "Text message" },
+  { id: "web", label: "In the app and browser" }, { id: "email", label: "Email" }, { id: "sms", label: "Text message" },
 ];
 
 export default function SettingsPage() {
@@ -75,6 +77,10 @@ export default function SettingsPage() {
           {saved && <span className="text-sm text-emerald-700">Saved.</span>}
         </div>
       </Card>
+      <div className="mt-6 space-y-6">
+        <BrowserPushCard />
+        <CalendarFeedsCard />
+      </div>
     </ClinicShell>
   );
 }
