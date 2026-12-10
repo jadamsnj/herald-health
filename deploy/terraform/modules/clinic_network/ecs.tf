@@ -68,9 +68,11 @@ locals {
     LAB_FEED_BUCKET              = aws_s3_bucket.lab_drop.id
     OPEN_WEARABLES_URL           = local.ow ? "https://${var.wearables_domain_name}" : ""
     WINSLOW_EMAIL_FROM           = var.email_from
+    WINSLOW_VAPID_SUBJECT        = "https://${var.domain_name}"
   }, var.extra_environment)
 
-  api_secrets = [for n in var.secret_names : { name = n, valueFrom = aws_secretsmanager_secret.app[n].arn }]
+  api_secrets = concat([{ name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.database_url.arn }],
+  [for n in var.secret_names : { name = n, valueFrom = aws_secretsmanager_secret.app[n].arn }])
 
   log_options = {
     for svc in ["api", "scheduler", "web", "migrate", "ow"] : svc => {
@@ -147,6 +149,34 @@ resource "aws_ecs_task_definition" "migrate" {
     environment      = [for k, v in local.api_environment : { name = k, value = v }]
     logConfiguration = local.log_options["migrate"]
   })])
+  tags = local.tags
+}
+
+# One-off, first deploy only: creates the herald_app role and database from the RDS master login.
+resource "aws_ecs_task_definition" "db_bootstrap" {
+  family                   = "herald-${local.name}-db-bootstrap"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 256
+  memory                   = 512
+  execution_role_arn       = aws_iam_role.execution.arn
+  task_role_arn            = aws_iam_role.web_task.arn
+  container_definitions = jsonencode([{
+    name      = "db-bootstrap"
+    image     = var.api_image
+    essential = true
+    command   = ["python", "bootstrap_db.py"]
+    environment = [
+      { name = "DB_HOST", value = aws_db_instance.this.address },
+      { name = "DB_MASTER_DATABASE", value = aws_db_instance.this.db_name },
+    ]
+    secrets = [
+      { name = "DB_MASTER_USER", valueFrom = "${aws_db_instance.this.master_user_secret[0].secret_arn}:username::" },
+      { name = "DB_MASTER_PASSWORD", valueFrom = "${aws_db_instance.this.master_user_secret[0].secret_arn}:password::" },
+      { name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.database_url.arn },
+    ]
+    logConfiguration = local.log_options["migrate"]
+  }])
   tags = local.tags
 }
 

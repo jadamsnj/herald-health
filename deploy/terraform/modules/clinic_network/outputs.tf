@@ -24,8 +24,21 @@ output "database_endpoint" {
 }
 
 output "database_master_secret_arn" {
-  description = "RDS-managed master password. Use it once to create the herald_app role, then put that role's URL in DATABASE_URL."
+  description = "RDS-managed master password, used only by the db_bootstrap task."
   value       = aws_db_instance.this.master_user_secret[0].secret_arn
+}
+
+output "db_bootstrap_task_definition" {
+  description = "Run once on the first deploy, before migrate."
+  value       = aws_ecs_task_definition.db_bootstrap.family
+}
+
+output "secret_prefix" {
+  value = "herald/${var.clinic_id}/"
+}
+
+output "ses_dkim_status" {
+  value = var.ses_domain == "" ? "not configured" : "DKIM records added to the zone; request SES production access in the console"
 }
 
 output "cognito_user_pool_id" {

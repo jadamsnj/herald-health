@@ -4,7 +4,8 @@
 resource "aws_cognito_user_pool" "this" {
   name                     = "herald-${local.name}"
   mfa_configuration        = "ON"
-  deletion_protection      = "ACTIVE"
+  deletion_protection      = var.deletion_protection ? "ACTIVE" : "INACTIVE"
+  user_pool_tier           = var.cognito_threat_protection ? "PLUS" : "ESSENTIALS"
   username_attributes      = ["email"]
   auto_verified_attributes = ["email"]
   software_token_mfa_configuration {
@@ -21,9 +22,9 @@ resource "aws_cognito_user_pool" "this" {
   admin_create_user_config {
     allow_admin_create_user_only = true # no self sign-up: staff are invited from Admin, Staff
     invite_message_template {
-      email_subject = "Your ${var.clinic_name} Herald Health sign-in"
-      email_message = "You've been invited to Herald Health at ${var.clinic_name}. Your username is {username} and your temporary password is {####}. Sign in at https://${var.domain_name}."
-      sms_message   = "Herald Health: username {username}, temporary password {####}"
+      email_subject = "Your ${var.clinic_name} ${var.brand_name} sign-in"
+      email_message = "You've been invited to ${var.brand_name} at ${var.clinic_name}. Your username is {username} and your temporary password is {####}. Sign in at https://${var.domain_name}."
+      sms_message   = "${var.brand_name}: username {username}, temporary password {####}"
     }
   }
   account_recovery_setting {
@@ -42,14 +43,17 @@ resource "aws_cognito_user_pool" "this" {
       max_length = 64
     }
   }
-  user_pool_add_ons {
-    advanced_security_mode = "ENFORCED"
+  dynamic "user_pool_add_ons" {
+    for_each = var.cognito_threat_protection ? [1] : []
+    content {
+      advanced_security_mode = "ENFORCED"
+    }
   }
   tags = local.tags
 }
 
 resource "aws_cognito_user_pool_domain" "this" {
-  domain       = "herald-${local.name}"
+  domain       = var.auth_domain_prefix != "" ? var.auth_domain_prefix : "herald-${local.name}"
   user_pool_id = aws_cognito_user_pool.this.id
 }
 

@@ -27,14 +27,19 @@ deploy/terraform/
 ## First time in an AWS account
 
 1. Sign the AWS BAA in AWS Artifact. Use a HIPAA-eligible region (default us-east-2).
-2. `cd shared && terraform init && terraform apply`. Note `state_bucket` and `repositories`.
-3. Uncomment the backend block in `shared/main.tf` with that bucket, run `terraform init -migrate-state`.
-4. Build and push images (CI does this on a release tag):
-   ```
-   docker build -t <repo>/herald-api:<tag> backend
-   docker build -t <repo>/herald-web:<tag> web-v3
-   ```
-   The web image is the same for every clinic: each network answers `api.herald.internal` itself.
+2. As an administrator in CloudShell: `ZONE_ID=<zone id> bash deploy/iam/bootstrap_account.sh`. It makes the
+   state bucket, lock table, GitHub identity provider, the `herald-workload-boundary` ceiling and the
+   `kind-terraform-deployer` role (policies in `deploy/iam/`). Every role Terraform creates must carry the
+   boundary (`permissions_boundary_arn`).
+3. Apply `shared/` (image repositories and the GitHub image push role), then each clinic. For Kind Health
+   staging, `.github/workflows/deploy-staging.yml` does all of this with an approval step; see
+   [docs/kind-staging-deploy.md](../../docs/kind-staging-deploy.md).
+4. Images are built for linux/amd64 in CI and tagged `sha-<commit>`; build them on a Mac only with
+   `--platform linux/amd64`.
+
+The DATABASE_URL secret (with a generated password for the `herald_app` role) is made by Terraform, and
+the `db_bootstrap` task creates that role and database from the RDS-managed master login.
+`deploy/scripts/fill_secrets.py` generates the app keys straight into Secrets Manager.
 
 ## New clinic
 

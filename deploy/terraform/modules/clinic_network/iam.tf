@@ -10,9 +10,10 @@ data "aws_iam_policy_document" "ecs_assume" {
 
 # Pulls images, writes logs and reads this clinic's secrets (and nothing else) at container start.
 resource "aws_iam_role" "execution" {
-  name               = "herald-${local.name}-execution"
-  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
-  tags               = local.tags
+  name                 = "herald-${local.name}-execution"
+  permissions_boundary = var.permissions_boundary_arn == "" ? null : var.permissions_boundary_arn
+  assume_role_policy   = data.aws_iam_policy_document.ecs_assume.json
+  tags                 = local.tags
 }
 
 resource "aws_iam_role_policy_attachment" "execution" {
@@ -30,6 +31,11 @@ resource "aws_iam_role_policy" "execution_secrets" {
         Action   = "secretsmanager:GetSecretValue"
         Resource = "arn:aws:secretsmanager:${local.region}:${data.aws_caller_identity.current.account_id}:secret:herald/${var.clinic_id}/*"
       },
+      {
+        Effect   = "Allow"
+        Action   = "secretsmanager:GetSecretValue"
+        Resource = aws_db_instance.this.master_user_secret[0].secret_arn
+      },
       { Effect = "Allow", Action = "kms:Decrypt", Resource = aws_kms_key.clinic.arn },
     ]
   })
@@ -37,9 +43,10 @@ resource "aws_iam_role_policy" "execution_secrets" {
 
 # What the API itself may do: the lab bucket, this clinic's user pool, Bedrock and SES.
 resource "aws_iam_role" "task" {
-  name               = "herald-${local.name}-api"
-  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
-  tags               = local.tags
+  name                 = "herald-${local.name}-api"
+  permissions_boundary = var.permissions_boundary_arn == "" ? null : var.permissions_boundary_arn
+  assume_role_policy   = data.aws_iam_policy_document.ecs_assume.json
+  tags                 = local.tags
 }
 
 resource "aws_iam_role_policy" "task" {
@@ -99,13 +106,15 @@ resource "aws_iam_role_policy" "task" {
 
 # The web app and Open Wearables need no AWS access of their own.
 resource "aws_iam_role" "web_task" {
-  name               = "herald-${local.name}-web"
-  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
-  tags               = local.tags
+  name                 = "herald-${local.name}-web"
+  permissions_boundary = var.permissions_boundary_arn == "" ? null : var.permissions_boundary_arn
+  assume_role_policy   = data.aws_iam_policy_document.ecs_assume.json
+  tags                 = local.tags
 }
 
 resource "aws_iam_role" "flow" {
-  name = "herald-${local.name}-flow-logs"
+  name                 = "herald-${local.name}-flow-logs"
+  permissions_boundary = var.permissions_boundary_arn == "" ? null : var.permissions_boundary_arn
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{

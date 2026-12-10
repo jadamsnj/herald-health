@@ -104,11 +104,12 @@ variable "extra_environment" {
 }
 
 variable "secret_names" {
-  description = "Settings kept in Secrets Manager as herald/<clinic_id>/<NAME>. Terraform creates the empty secrets; a person sets the values."
+  nullable    = false
+  description = "Settings kept in Secrets Manager as herald/<clinic_id>/<NAME>. Terraform creates them empty; deploy/scripts/fill_secrets.py generates the app keys and a person sets vendor values. DATABASE_URL is made by Terraform and not listed here. Every listed secret needs a value before the services start, so list only what this network uses."
   type        = list(string)
   default = [
-    "DATABASE_URL", "WINSLOW_SESSION_SECRET", "WINSLOW_JOB_TOKEN", "WINSLOW_DELIVERY_KEY", "WINSLOW_DOCUMENT_KEY",
-    "WINSLOW_TOKEN_KEY", "WINSLOW_CALENDAR_KEY", "WINSLOW_VAPID_PRIVATE_KEY", "OPEN_WEARABLES_API_KEY",
+    "WINSLOW_SESSION_SECRET", "WINSLOW_JOB_TOKEN", "WINSLOW_DELIVERY_KEY", "WINSLOW_DOCUMENT_KEY",
+    "WINSLOW_TOKEN_KEY", "WINSLOW_CALENDAR_KEY", "WINSLOW_VAPID_PUBLIC_KEY", "WINSLOW_VAPID_PRIVATE_KEY", "OPEN_WEARABLES_API_KEY",
     "OPEN_WEARABLES_WEBHOOK_SECRET", "OPEN_WEARABLES_SDK_APP_SECRET", "TELNYX_API_KEY", "DEXCOM_CLIENT_SECRET",
     "FORUM_CLINIC_KEY",
   ]
@@ -147,4 +148,40 @@ variable "open_wearables_secret_names" {
   description = "Open Wearables secrets, created empty as herald/<clinic_id>/ow/<NAME> (its database URL, signing keys, vendor app secrets)."
   type        = list(string)
   default     = []
+}
+
+variable "brand_name" {
+  description = "Product name in staff invite emails and on the sign-in page."
+  type        = string
+  default     = "Herald Health"
+}
+
+variable "auth_domain_prefix" {
+  description = "Cognito hosted sign-in prefix (<prefix>.auth.<region>.amazoncognito.com). Empty uses herald-<clinic>."
+  type        = string
+  default     = ""
+}
+
+variable "deletion_protection" {
+  description = "Protect the database, load balancer and sign-in pool from deletion. Keep true for real clinics; a staging network may set false so it can be torn down."
+  type        = bool
+  default     = true
+}
+
+variable "ses_domain" {
+  description = "Domain to verify in SES for sending email (DKIM records go in hosted_zone_id). Empty skips it."
+  type        = string
+  default     = ""
+}
+
+variable "cognito_threat_protection" {
+  description = "Cognito threat protection (compromised credentials, adaptive sign-in). Needs the Plus tier, about $0.02 per active user a month."
+  type        = bool
+  default     = true
+}
+
+variable "permissions_boundary_arn" {
+  description = "Permissions boundary put on every IAM role this module creates (deploy/iam/workload-boundary.json). Required when Terraform runs as the kind-terraform-deployer role."
+  type        = string
+  default     = ""
 }

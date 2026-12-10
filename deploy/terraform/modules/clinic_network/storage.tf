@@ -65,3 +65,23 @@ resource "aws_s3_bucket_policy" "lab_drop" {
     }]
   })
 }
+
+# Email sending domain, verified with DKIM records in the clinic's existing hosted zone.
+resource "aws_ses_domain_identity" "this" {
+  count  = var.ses_domain == "" ? 0 : 1
+  domain = var.ses_domain
+}
+
+resource "aws_ses_domain_dkim" "this" {
+  count  = var.ses_domain == "" ? 0 : 1
+  domain = aws_ses_domain_identity.this[0].domain
+}
+
+resource "aws_route53_record" "dkim" {
+  count   = var.ses_domain == "" ? 0 : 3
+  zone_id = var.hosted_zone_id
+  name    = "${aws_ses_domain_dkim.this[0].dkim_tokens[count.index]}._domainkey.${var.ses_domain}"
+  type    = "CNAME"
+  ttl     = 1800
+  records = ["${aws_ses_domain_dkim.this[0].dkim_tokens[count.index]}.dkim.amazonses.com"]
+}

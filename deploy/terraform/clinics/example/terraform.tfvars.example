@@ -5,7 +5,7 @@ clinic = {
   clinic_id      = "clinic_example_pc"
   clinic_name    = "Example Primary Care"
   domain_name    = "example.heraldhealth.com"
-  hosted_zone_id = "Z0000000000000EXAMPLE"
+  hosted_zone_name = "heraldhealth.com" # existing Route 53 zone that holds domain_name
   timezone       = "America/New_York"
 
   api_image = "000000000000.dkr.ecr.us-east-2.amazonaws.com/herald-api:v2.8.0"

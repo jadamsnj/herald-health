@@ -5,7 +5,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 5.70"
+      version = "~> 5.100"
     }
   }
   backend "s3" {
@@ -19,12 +19,19 @@ terraform {
 }
 
 provider "aws" {
-  region = var.region
+  region              = var.region
+  allowed_account_ids = lookup(var.clinic, "aws_account_id", null) == null ? null : [var.clinic.aws_account_id]
 }
 
 variable "region" {
   type    = string
   default = "us-east-2"
+}
+
+# Reuse the hosted zone that already exists for the clinic's domain; Terraform never creates or changes the zone.
+data "aws_route53_zone" "existing" {
+  name         = var.clinic.hosted_zone_name
+  private_zone = false
 }
 
 variable "clinic" {
@@ -38,7 +45,7 @@ module "clinic" {
   clinic_id             = var.clinic.clinic_id
   clinic_name           = var.clinic.clinic_name
   domain_name           = var.clinic.domain_name
-  hosted_zone_id        = var.clinic.hosted_zone_id
+  hosted_zone_id        = data.aws_route53_zone.existing.zone_id
   timezone              = lookup(var.clinic, "timezone", "America/New_York")
   api_image             = var.clinic.api_image
   web_image             = var.clinic.web_image
@@ -50,6 +57,19 @@ module "clinic" {
   email_from            = lookup(var.clinic, "email_from", "")
   bedrock_model_ids     = lookup(var.clinic, "bedrock_model_ids", [])
   extra_environment     = lookup(var.clinic, "extra_environment", {})
+
+  brand_name                = lookup(var.clinic, "brand_name", "Herald Health")
+  auth_domain_prefix        = lookup(var.clinic, "auth_domain_prefix", "")
+  deletion_protection       = lookup(var.clinic, "deletion_protection", true)
+  ses_domain                = lookup(var.clinic, "ses_domain", "")
+  cognito_threat_protection = lookup(var.clinic, "cognito_threat_protection", true)
+  db_instance_class         = lookup(var.clinic, "db_instance_class", "db.t4g.medium")
+  db_allocated_storage_gb   = lookup(var.clinic, "db_allocated_storage_gb", 50)
+  api_desired_count         = lookup(var.clinic, "api_desired_count", 2)
+  web_desired_count         = lookup(var.clinic, "web_desired_count", 2)
+  log_retention_days        = lookup(var.clinic, "log_retention_days", 2192)
+  secret_names              = lookup(var.clinic, "secret_names", null)
+  permissions_boundary_arn  = lookup(var.clinic, "permissions_boundary_arn", "")
 
   open_wearables_environment  = lookup(var.clinic, "open_wearables_environment", {})
   open_wearables_secret_names = lookup(var.clinic, "open_wearables_secret_names", [])

@@ -43,12 +43,19 @@ jobs:
       - run: terraform fmt -check -recursive
       - name: Validate each stack
         run: |
-          for d in modules/clinic_network shared clinics/example; do
+          for d in modules/clinic_network shared clinics/example clinics/winslow-staging; do
             (cd "$d" && terraform init -backend=false -input=false && terraform validate)
           done
       - name: Plan test with mocked AWS (synthetic clinic)
         working-directory: deploy/terraform/modules/clinic_network
         run: terraform test
+      - name: Staging settings against mocked AWS
+        working-directory: deploy/terraform/clinics/winslow-staging
+        run: terraform test -var-file=winslow.tfvars
+      - name: Deploy policies are valid JSON within IAM size limits
+        working-directory: deploy/iam
+        run: |
+          for f in *.json; do python3 -c "import json,sys; t=open(sys.argv[1]).read(); json.loads(t); n=len(''.join(t.split())); print(sys.argv[1], n); sys.exit(n > 6144)" "$f"; done
 
   companion:
     runs-on: ubuntu-latest
